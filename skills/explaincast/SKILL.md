@@ -1,7 +1,7 @@
 ---
 name: explaincast
-description: Makes a narrated explainer video of anything on screen, from a website or web app to an idea drawn as an HTML page or a desktop app. Title in; MP4 out, with an AI voice, clicks that land on the spoken words, zooms, captions and chapters. Use when the user wants a tutorial, walkthrough, demo, screencast or "show how it works" video, whether for the public, for a client, or to understand something themselves.
-argument-hint: '<what to explain> [--url <url> | --file <page.html> | --app <name>] [--for public|client|me]'
+description: Makes a narrated explainer video of anything on screen, from a website or web app to an idea drawn as an HTML page or a desktop app. Title in; MP4 out, with an AI voice, clicks that land on the spoken words, zooms, captions and chapters. Use when the user wants a tutorial, walkthrough, demo, screencast or "show how it works" video, whether for the public, for a client, or to understand something themselves, including a vertical one for Shorts, Reels or TikTok.
+argument-hint: '<what to explain> [--url <url> | --file <page.html> | --app <name>] [--for public|client|me] [--vertical]'
 allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/new.js *) Bash(${CLAUDE_SKILL_DIR}/scripts/take.sh *)
 ---
 
@@ -23,20 +23,20 @@ A video keeps the voice its clips were spoken by until `voice` names another or 
 
 ## Workflow
 
-1. Turn the request into a short, clean title. Use the target and audience it names; otherwise pick the target that fits the subject (see Target) and default to `public`, asking only when the subject leaves the target unclear. Then run `${CLAUDE_SKILL_DIR}/scripts/new.js "<title>" <target flag> [--for <audience>] [--brand "<closing card>"] [--card "<short title>"] [--slug <slug>]`. It prints the video's folder.
+1. Turn the request into a short, clean title. Use the target and audience it names; otherwise pick the target that fits the subject (see Target) and default to `public`, asking only when the subject leaves the target unclear. Then run `${CLAUDE_SKILL_DIR}/scripts/new.js "<title>" <target flag> [--for <audience>] [--brand "<closing card>"] [--card "<short title>"] [--slug <slug>] [--vertical]`. It prints the video's folder. Pass `--vertical` when the user asks for a vertical video, a Short, a Reel or a TikTok (see Vertical).
 2. Learn the subject from its source or by using it, then write `video.json` and `beats.js`. For an idea, write `video.json`'s `treatment` first (what the subject is made of, its look, its scenes), then draw those scenes in the page. [reference/beats.md](reference/beats.md) has every field and call.
 3. Run `${CLAUDE_SKILL_DIR}/scripts/take.sh <folder> --speak-only`. It voices the lines and prints the video's real length. Every later run reuses each clip whose text is unchanged.
 4. Run `${CLAUDE_SKILL_DIR}/scripts/take.sh <folder> --no-audio`, a free dry run that proves every beat on the real timing. `frames/` shows the window at each line's end, without cards or zooms. A dry run on step 3's clips with no warnings is kept as the take.
-5. Run `${CLAUDE_SKILL_DIR}/scripts/take.sh <folder>` in the foreground to record and render. When the last run was a kept dry run and `video.json`, `beats.js`, the clips and an idea's page are unchanged, it renders that recording without recording again. Changes to `music`, `look`, `zooms`, `keys`, `speedUpWaits`, `cover`, `youtube`, `hide`, `title` or `brand` still count as unchanged. Otherwise it records in real time and then renders, so give the command a timeout well past the length step 3 printed. Pass `--fresh` to record anyway, as after a change to the app or its data since the dry run.
+5. Run `${CLAUDE_SKILL_DIR}/scripts/take.sh <folder>` in the foreground to record and render. When the last run was a kept dry run and `video.json`, `beats.js`, the clips and an idea's page are unchanged, it renders that recording without recording again. Changes to `music`, `look`, `zooms`, `keys`, `speedUpWaits`, `cover`, `youtube`, `hide`, `title`, `brand` or `vertical` still count as unchanged. Otherwise it records in real time and then renders, so give the command a timeout well past the length step 3 printed. Pass `--fresh` to record anyway, as after a change to the app or its data since the dry run.
 6. Fix every warning, read `qa/report.json`, and look at `qa/sheet.jpg`, which has a tile for each line, card and zoom, and at `thumbnail.jpg`, whose moment the report's `thumbnail` names. A FAIL means the video isn't ready. A pass covers only what the report lists, so judge the tiles yourself.
-7. End the reply with the MP4's absolute path on a line of its own, whole as the run's `done ->` line prints it, so it opens with a click; never a folder followed by file names. When the run's last lines name the local voice, also add this note to every such reply, as a paragraph of its own on two lines, worded and formatted exactly:
+7. End the reply with the MP4's absolute path on a line of its own, whole as the run's `done ->` line prints it, so it opens with a click; never a folder followed by file names. For a vertical video, end with the `vertical ->` line's path instead, with the landscape MP4's on the line before it. When the run's last lines name the local voice, also add this note to every such reply, as a paragraph of its own on two lines, worded and formatted exactly:
 
    ```
    🎙 **Want a more natural voice?**
    This video uses the local voice. Add an OpenAI API key, then say `use cloud voice` and I'll record it again.
    ```
 
-Any change to the narration or the beats needs a new take. `--mux-only` renders the last take again without recording, after changing `music`, `look` or a recorded zoom (`zooms`). `--respeak` voices every line again, for a clip that came out wrong.
+Any change to the narration or the beats needs a new take. `--mux-only` renders the last take again without recording, after changing `music`, `look`, `vertical` or a recorded zoom (`zooms`). `--respeak` voices every line again, for a clip that came out wrong.
 
 ## Target
 
@@ -48,6 +48,15 @@ Any change to the narration or the beats needs a new take. `--mux-only` renders 
 
 When a desktop app also has a web build or a demo mode, record that with `--url`: the same UI on sample data, headless.
 
+## Vertical
+
+`"vertical": true` in `video.json` (`new.js --vertical`) also makes `<slug>-vertical.mp4`, 1080×1920 for Shorts, Reels and TikTok, from the same take and soundtrack as the landscape MP4. The title sits at the top, under the brand or the chapter it is in. Below it is a square of the window that follows the pointer and pushes in on the take's zooms, and below that the narration as big captions with the spoken word lit. Cards fill the screen. The square shows the window's full height but only about half its width, so in a vertical video:
+
+- Keep what a line is about near where the pointer works, and zoom on what sits far from it.
+- When the video is mostly for the vertical cut, a narrower `target` (`"width": 700`) puts more of the window in the square.
+
+`qa/report.json` has a `vertical` entry. Its other checks and `qa/sheet.jpg` cover the landscape MP4, so look at a few frames of the vertical one too.
+
 ## Audience
 
 | `--for` | Cards | Music | Extras | Privacy hits |
@@ -58,7 +67,7 @@ When a desktop app also has a web build or a demo mode, record that with `--url`
 
 Every audience, `client` included, uses explaincast's own look by default: a warm canvas, a serif and soft colour pools behind the cards, the thumbnail and the window. A client video needs no `look`; leave it out to keep the default. For a client's brand, set `look` (its colours, a font file and a logo for the closing card, see [reference/beats.md](reference/beats.md)) from what the user gives you, and never guess a brand's colours.
 
-A project can set defaults in `.explaincast.json` at its root: `target`, `for`, `brand`, `look`, `hide`, `pronounce`, `heard`, `voice`, `style`.
+A project can set defaults in `.explaincast.json` at its root: `target`, `for`, `brand`, `look`, `hide`, `pronounce`, `heard`, `voice`, `style`, `vertical`.
 
 ## Rules
 

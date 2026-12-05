@@ -84,6 +84,7 @@ class WindowStage extends Stage {
   // `move` places the real pointer at each step: a plain move, or while a
   // button is held, a drag (dragGlide).
   async glide(x, y, ms, move = (px, py) => this.realMove(px, py)) {
+    this.notePointer(x, y, ms);
     const from = this.pointer;
     const start = Date.now();
     for (let t = 0; t < 1; await sleep(8)) {

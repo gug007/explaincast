@@ -90,7 +90,7 @@ In Claude Code:
 
 In Codex, type `$explaincast How checkout works`. In other agents, ask for it by name: "Use explaincast to make a video of how checkout works."
 
-Say what to explain. The agent picks how to record it, writes the script, proves every click in a free dry run, records the take and reviews it. Each video gets a folder in `~/Movies/explaincast/` (set `EXPLAINCAST_DIR` to move it), holding the MP4, its `.srt` and `.vtt` captions and a `transcript.txt` of the script. Captions are not burned in.
+Say what to explain. The agent picks how to record it, writes the script, proves every click in a free dry run, records the take and reviews it. Each video gets a folder in `~/Movies/explaincast/` (set `EXPLAINCAST_DIR` to move it), holding the MP4, its `.srt` and `.vtt` captions and a `transcript.txt` of the script. Captions are not burned in, except in the vertical cut.
 
 To change something, ask the agent. It records again and voices only the lines you changed.
 
@@ -109,6 +109,8 @@ Pick who it is for with `--for`:
 | `public` (default) | Yes | Yes | Chapter list, thumbnail, `youtube.txt` |
 | `client` | Yes | No | Chapter list |
 | `me` | No | No | Tighter pacing |
+
+Ask for a vertical video, a Short, a Reel or a TikTok (or add `--vertical`), and you also get `<slug>-vertical.mp4` at 1080×1920. It is made from the same take as the landscape video: the title at the top, a square of the window that follows the pointer and the zooms, and big captions with the spoken word lit, all kept clear of the areas the apps cover with their own buttons.
 
 Every video, client ones included, uses explaincast's own look by default: a warm canvas and a serif title. That is fine for client work as it is. To use a client's brand instead, add a `look` to `.explaincast.json` at the project's root (or to one video's `video.json`):
 

@@ -160,10 +160,11 @@ function checkVideo(video, beats, { dir = null } = {}) {
   return { errors, warnings };
 }
 
-// video.json "speedUpWaits" and "cover" (edit.js, cover.js).
+// video.json "speedUpWaits", "keys", "vertical" and "cover" (edit.js, vertical.js, cover.js).
 function checkEdit(video, ids, errors, warnings, dir) {
   if (video.speedUpWaits != null && typeof video.speedUpWaits !== "boolean") errors.push('video.json "speedUpWaits" is true or false');
   if (video.keys != null && typeof video.keys !== "boolean") errors.push('video.json "keys" is true or false (false leaves out the key badges)');
+  if (video.vertical != null && typeof video.vertical !== "boolean") errors.push('video.json "vertical" is true or false (true also makes a 9:16 cut, <slug>-vertical.mp4)');
   const cover = video.cover;
   if (typeof cover === "string") {
     if (cover !== "card") errors.push(`video.json cover is "card", { "image" } or { "words", "line", ... } (got "${cover}")`);

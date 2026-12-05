@@ -21,6 +21,7 @@
 | `cover` | `{ words, line, at, crop, style: "window" \| "closeup" }` or `{ image }`: the thumbnail. Without one, a public video's thumbnail is the opening card's words beside the window at the take's best still: a settled moment of a main view, full of content, with nothing the checks flag. The render log and `qa/report.json` give it as a `cover` to pin or change. `"card"` keeps the words alone |
 | `speedUpWaits` | `false` keeps waits real time. By default a silence over 2.5 s between lines plays faster under a badge |
 | `keys` | `false` leaves out the badges that show the keys `s.keys` and `s.press` pressed. `--mux-only` applies a change |
+| `vertical` | `true` also makes `<slug>-vertical.mp4`, 1080×1920 for Shorts, Reels and TikTok: the title at the top, a square of the window that follows the pointer and the zooms, burned-in captions, cards filling the screen. A take recorded by an older explaincast has no pointer path, so its square stays in the middle except on zooms; `--fresh` records one. `--mux-only` applies a change |
 | `youtube` | `{ hook: [], learn: [], tags: [] }` for `youtube.txt` |
 
 ## beats.js
@@ -44,7 +45,7 @@ The runner waits for each line's clip plus a short gap before the next beat. A b
 | `s.type(text, { words, after })` | `words: true` types in bursts, for long text |
 | `s.press("Enter", { cue, badge })`, `s.keys("cmd+k", { cue, badge })` | Each press shows its keys as a badge under the window for a moment (`⌘ K`); `badge: false` leaves one out, video.json `"keys": false` all of them. `cue` presses on that word |
 | `s.zoom(sel, { scale, at, ms, cue })`, `s.zoomOut({ ms, cue })` | 1.6–2 for a small control; stays until zoomed out, and a second zoom pans from the first. The crop stops at the canvas, so a target near an edge sits off-centre. A web take aims where the target is once the zoom lands, so it can zoom on something still sliding in. Use a few per video |
-| `s.card(title, { hold, until, ms })` | Title left; the window's left 58% live at its right, so whatever a beat does behind a card shows there. `until: "<cue>"` ends it on that word |
+| `s.card(title, { hold, until, ms })` | Title left; the window's left 58% live at its right, so whatever a beat does behind a card shows there. In the vertical cut a card fills the screen. `until: "<cue>"` ends it on that word |
 | `s.hideCursor()`, `s.showCursor()` | A card shows the cursor again when it ends |
 | `s.waitFor(sel, timeout)`, `s.waitGone(sel, timeout)`, `s.until(fn, { timeout, label })` | `until` warns instead of stopping when it times out |
 | `s.at("phrase")`, `s.hold(ms)`, `s.holdUntil(msIntoLine)`, `s.cueMs("phrase")` | The narration clock. `at` waits for a word, and warns when the beat is already past it |

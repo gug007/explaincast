@@ -21,6 +21,7 @@ const { writeCaptions } = require("./captions");
 const { chapters, chaptersText, mmss } = require("./chapters");
 const { runQa } = require("./qa");
 const { planEdit, renderEdit } = require("./edit");
+const { renderVertical } = require("./vertical");
 const { renderCover } = require("./cover");
 const { chooseCover } = require("./coverpick");
 const { audienceOf } = require("./audience");
@@ -63,9 +64,9 @@ const captureIn = video.target.type === "web" ? SCREENCAST_IN : CAPTURE_IN;
 // "look" (look.js). Read when the render starts, so --mux-only applies a change.
 let look;
 // What moves with a take when a newer one replaces it.
-const MEDIA = ["record.mkv", "timeline.json", `${slug}.mp4`, `${slug}.srt`, `${slug}.vtt`, "transcript.txt", "chapters.txt", "youtube.txt", "cards", "qa"];
+const MEDIA = ["record.mkv", "timeline.json", `${slug}.mp4`, `${slug}-vertical.mp4`, `${slug}.srt`, `${slug}.vtt`, "transcript.txt", "chapters.txt", "youtube.txt", "cards", "cards-vertical", "qa"];
 // The current take and its render.
-const P = { raw: path.join(DIR, "record.mkv"), timeline: path.join(DIR, "timeline.json"), mp4: path.join(DIR, `${slug}.mp4`) };
+const P = { raw: path.join(DIR, "record.mkv"), timeline: path.join(DIR, "timeline.json"), mp4: path.join(DIR, `${slug}.mp4`), vertical: path.join(DIR, `${slug}-vertical.mp4`) };
 
 // A clean dry run on the real clips, made from the same script, clips and
 // page, is the take this one would record again; the render uses it as it is.
@@ -224,6 +225,41 @@ async function render(lines) {
   }
 }
 
+// video.json "vertical": the 9:16 cut beside the MP4 (vertical.js), from the
+// same take, zooms, key badges and edit. Returns what the report says of it.
+async function makeVertical(lines) {
+  const taken = JSON.parse(fs.readFileSync(P.timeline, "utf8"));
+  const frameDir = path.join(path.dirname(DIR), "_frame");
+  const keys = video.keys === false ? [] : keyBadges(taken.keys, { totalMs: taken.totalMs });
+  try {
+    const made = await renderVertical({
+      dir: DIR,
+      file: P.vertical,
+      take: P.raw,
+      timeline: taken,
+      lines,
+      video,
+      look,
+      box: frameBox(OUT, frame, ZOOM),
+      captureIn,
+      zooms: editZooms(taken.zooms || [], video.zooms),
+      keys,
+      keyFiles: await renderKeyBadges(frameDir, keys),
+      plan: planEdit({ timeline: taken, video }),
+      mix: (clips, totalMs) => mixFor(clips, totalMs),
+      audioFrom: P.mp4,
+      badgeDir: frameDir,
+    });
+    const landscape = Number(spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", P.mp4], { encoding: "utf8" }).stdout) * 1000;
+    const off = Math.abs(made.ms - landscape);
+    if (off > 200) return { level: "WARN", check: "vertical", message: `${made.file} runs ${(made.ms / 1000).toFixed(1)} s, ${(off / 1000).toFixed(1)} s off the landscape MP4` };
+    return { level: "OK", check: "vertical", message: `1080x1920, ${(made.ms / 1000).toFixed(1)} s like the landscape MP4 -> ${made.file}` };
+  } catch (e) {
+    console.error(`vertical: ${e.message}`);
+    return { level: "FAIL", check: "vertical", message: `the vertical cut failed: ${e.message.split("\n")[0]}` };
+  }
+}
+
 // A paste-ready description for a public upload.
 function writeYoutube(list) {
   const y = video.youtube;
@@ -233,13 +269,14 @@ function writeYoutube(list) {
 }
 
 // Captions, chapters and the thumbnail beside the MP4, then the checks.
-// `timeline` is the MP4's (edited when there is an edit), `taken` the take's.
+// `timeline` is the MP4's (edited when there is an edit), `taken` the take's,
+// and `vertical` the report's entry for the vertical cut, when there is one.
 // What a public upload would trip on goes into the report with the rest.
-async function finish(lines, timeline, taken) {
+async function finish(lines, timeline, taken, vertical) {
   const srt = P.mp4.replace(/\.mp4$/, ".srt");
   const caps = writeCaptions(srt, timeline, lines, video);
   console.log(`captions: ${caps.cues} -> ${srt}, ${caps.vtt}; transcript -> ${caps.transcript}`);
-  const more = [];
+  const more = vertical ? [vertical] : [];
   if (audience.chapters) {
     const spoken = Object.fromEntries(lines.filter((l) => l.words?.length).map((l) => [l.id, { last: l.words.at(-1).end * 1000 }]));
     const ch = chapters(timeline, video, spoken);
@@ -323,9 +360,11 @@ function voiceNote() {
   if (look.brand) console.log(`look: video.json "look" (${Object.keys(video.look).join(", ")})`);
   await ensureCards();
   const timeline = await render(lines);
+  const vertical = video.vertical ? await makeVertical(lines) : null;
   const taken = JSON.parse(fs.readFileSync(P.timeline, "utf8"));
-  await finish(lines, timeline, taken);
+  await finish(lines, timeline, taken, vertical);
   voiceNote();
+  if (vertical && vertical.level !== "FAIL") console.log(`vertical -> ${P.vertical}`);
   console.log(`done -> ${P.mp4}`);
 })().catch(async (e) => {
   console.error(e.stack && !/^Error: /.test(String(e)) ? e.stack : e.message || e);

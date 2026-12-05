@@ -13,7 +13,7 @@ const SCRIPT_FILES = ["video.json", "beats.js"];
 const pad = (n) => String(n).padStart(3, "0");
 // video.json keys that only the render reads: changing one leaves a recording
 // as good as a new one.
-const RENDER_ONLY = ["music", "look", "zooms", "keys", "speedUpWaits", "cover", "youtube", "hide", "title", "brand"];
+const RENDER_ONLY = ["music", "look", "zooms", "keys", "speedUpWaits", "cover", "youtube", "hide", "title", "brand", "vertical"];
 
 function stamp(d = new Date()) {
   const two = (n) => String(n).padStart(2, "0");

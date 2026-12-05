@@ -15,6 +15,10 @@ const WAIT_HEAD_MS = 400;
 const WAIT_TAIL_MS = 300;
 const WAIT_SHORTEST_MS = 1500;
 
+// Where the speed-up badge's centre sits, as a share of the frame, and how
+// big it is drawn.
+const BADGE_AT = { x: 0.86, y: 0.84, scale: 1 };
+
 const snap = (ms) => Math.round(ms / FRAME_MS) * FRAME_MS;
 const waitSpeed = (ms) => (ms <= 12000 ? 4 : Math.min(16, Math.ceil(ms / 3000)));
 const overlaps = (a0, a1, b0, b1) => a0 < b1 && b0 < a1;
@@ -120,8 +124,9 @@ async function badge(dir, speed) {
 
 // Cuts `src` (the straight render) into `out`. `mix(clips, totalMs)` returns
 // the soundtrack's { inputs, filter } ending in [a]; `clips` are the voiced
-// lines ({ id, wav }) by id. Returns the edited timeline.
-async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, workDir, size, log = console.log }) {
+// lines ({ id, wav }) by id. `badgeAt` places the speed-up badge (BADGE_AT).
+// Returns the edited timeline.
+async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, workDir, size, badgeAt = BADGE_AT, log = console.log }) {
   fs.mkdirSync(workDir, { recursive: true });
   const segments = [];
   for (const [i, c] of plan.cuts.entries()) {
@@ -130,9 +135,10 @@ async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, work
     let graph = `[0:v]setpts=(PTS-STARTPTS)/${c.speed}${c.speed > 1 ? `,fps=${FPS}` : ""}`;
     if (c.speed > 1) {
       args.push("-loop", "1", "-i", await badge(badgeDir, c.speed));
-      const x = Math.round(size.width * 0.86);
-      const y = Math.round(size.height * 0.84);
-      graph += `[sp];[1:v]format=rgba,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[b];[sp][b]overlay=x=${x}-overlay_w/2:y=${y}-overlay_h/2:shortest=1`;
+      const x = Math.round(size.width * badgeAt.x);
+      const y = Math.round(size.height * badgeAt.y);
+      const scale = (badgeAt.scale ?? 1) === 1 ? "" : `scale=iw*${badgeAt.scale}:ih*${badgeAt.scale},`;
+      graph += `[sp];[1:v]${scale}format=rgba,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[b];[sp][b]overlay=x=${x}-overlay_w/2:y=${y}-overlay_h/2:shortest=1`;
     }
     graph += `,${MASTER_OUT}[v]`;
     ffmpeg([...args, "-filter_complex", graph, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", String(FPS), ...MASTER_TAGS, "-video_track_timescale", "15360", file]);

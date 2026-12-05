@@ -5,9 +5,9 @@
 const MIN_MS = 10000;
 const SAME_MS = 2000;
 
-// `spoken` (optional) maps a line id to its last word's end in ms from the
-// line's start, so a chapter doesn't replay much of the line before.
-function chapters(timeline, video, spoken = {}) {
+// The chapters' names where their card or line starts, to the millisecond,
+// the first at 0 ({ ms, name, from: "card" | "line" | "start" }).
+function chapterMarks(timeline, video) {
   const narration = video.narration || [];
   const byId = new Map(narration.map((n) => [n.id, n]));
   const marks = [];
@@ -29,6 +29,14 @@ function chapters(timeline, video, spoken = {}) {
   const first = narration[0]?.chapter || "Intro";
   if (!merged.length || merged[0].ms >= SAME_MS) merged.unshift({ ms: 0, name: first, from: "start" });
   else merged[0].ms = 0;
+  return merged;
+}
+
+// `spoken` (optional) maps a line id to its last word's end in ms from the
+// line's start, so a chapter doesn't replay much of the line before.
+function chapters(timeline, video, spoken = {}) {
+  const byId = new Map((video.narration || []).map((n) => [n.id, n]));
+  const merged = chapterMarks(timeline, video);
   // The last chapter runs to the start of the silent end card.
   const outro = timeline.lines.at(-1);
   const endMs = outro && !byId.get(outro.id)?.text ? outro.startMs : timeline.totalMs;
@@ -58,4 +66,4 @@ function onSecond(ms, lines, spoken = {}) {
 const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
 const chaptersText = (list) => list.map((c) => `${mmss(c.ms)} ${c.name}`).join("\n") + "\n";
 
-module.exports = { chapters, chaptersText, mmss };
+module.exports = { chapters, chapterMarks, chaptersText, mmss };

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me]
-//        [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--force]
+//        [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--vertical] [--force]
 // Starts ~/Movies/explaincast/<slug>/ (EXPLAINCAST_DIR) with video.json and
 // beats.js, and for an idea a "treatment" to write in video.json and an empty
 // stage to draw its scenes on, with the kit beside it in idea/.
 // The nearest .explaincast.json up from the current folder supplies the
 // project's defaults: target, for, brand, look, hide, pronounce, heard, voice,
-// style.
+// style, vertical.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -15,8 +15,8 @@ const { AUDIENCES } = require("./lib/audience");
 const { isFontFile } = require("./lib/look");
 const { mockFrom } = require("./lib/fixtures");
 
-const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--force]';
-const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style"];
+const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--vertical] [--force]';
+const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style", "vertical"];
 const MAX_SLUG = 60;
 const KIT = path.join(__dirname, "..", "idea");
 const KIT_FILES = ["stage.css", "stage.js", "windows.css", "LICENSE-lucide.txt"];
@@ -65,7 +65,7 @@ function slugOf(title) {
 
 const { values: o, positionals } = parseArgs({
   args: process.argv.slice(2),
-  options: { for: { type: "string" }, url: { type: "string" }, file: { type: "string" }, app: { type: "string" }, slug: { type: "string" }, card: { type: "string" }, brand: { type: "string" }, force: { type: "boolean" } },
+  options: { for: { type: "string" }, url: { type: "string" }, file: { type: "string" }, app: { type: "string" }, slug: { type: "string" }, card: { type: "string" }, brand: { type: "string" }, vertical: { type: "boolean" }, force: { type: "boolean" } },
   allowPositionals: true,
 });
 const title = positionals[0];
@@ -97,6 +97,7 @@ const video = {
   for: audience,
   target,
   ...(brand && { brand }),
+  ...(o.vertical && { vertical: true }),
   ...(idea && { treatment: TREATMENT }),
   narration,
   ...(audience === "public" && { youtube: { hook: ["TODO: what the video shows.", "TODO: who it is for."], learn: ["TODO"], tags: ["TODO"] } }),

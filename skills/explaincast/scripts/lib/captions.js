@@ -119,7 +119,8 @@ function lineCues(line, startMs, limitMs) {
   return groups.map((g, i) => {
     const start = startMs + g[0].ms;
     const end = i + 1 < groups.length ? startMs + groups[i + 1][0].ms : Math.min(spokenEnd, limitMs);
-    return { startMs: Math.round(start), endMs: Math.round(Math.max(end, start + MIN_MS)), text: wrap(g.map((w) => w.text).join(" ")) };
+    const words = g.map((w) => ({ text: w.text, ms: Math.round(startMs + w.ms) }));
+    return { startMs: Math.round(start), endMs: Math.round(Math.max(end, start + MIN_MS)), text: wrap(g.map((w) => w.text).join(" ")), words };
   });
 }
 

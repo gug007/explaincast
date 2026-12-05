@@ -23,6 +23,8 @@ function overlayCss({ canvas = CANVAS, ink = INK, font = SERIF, pools = POOLS } 
 #explaincast-card > div { position: relative; z-index: 1; }
 #explaincast-card.cover { justify-content: flex-start; padding: 0 0 0 128px; text-align: left; font-size: 190px; line-height: 1.02; letter-spacing: -0.025em; }
 #explaincast-card.cover > div { max-width: 880px; }
+#explaincast-card.vertical { padding: 0 96px; font-size: 132px; line-height: 1.04; }
+#explaincast-card.vertical #explaincast-logo { left: 96px; top: 150px; }
 ${pools ? `#explaincast-card::before { content: ""; position: absolute; inset: -20%; z-index: 0; filter: blur(60px); background: ${pools}; animation: explaincast-drift 26s ease-in-out infinite alternate; }` : ""}
 @keyframes explaincast-drift { from { transform: ${POOLS_AT_REST}; } to { transform: translate(4%, 3%) rotate(6deg) scale(1.08); } }
 #explaincast-logo { position: absolute; left: 128px; top: 112px; z-index: 1; height: 120px; max-width: 640px; object-fit: contain; object-position: left center; opacity: 0; }

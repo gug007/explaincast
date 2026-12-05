@@ -37,8 +37,17 @@ class Stage extends Timing {
     this.zooms = [];
     this.pending = [];
     this.presses = [];
+    this.moves = [];
     this.warnings = [];
     this.covered = false;
+  }
+
+  // Where the pointer went and when, in the finished video's pixels: the
+  // vertical cut's crop follows it (vertical.js). Every target's glide calls it.
+  notePointer(x, y, ms) {
+    if (!this.t0 || !this.box || !this.origin) return;
+    const p = this.outPoint({ x, y });
+    this.moves.push({ startMs: Date.now() - this.t0, ms: Math.round(ms), x: Math.round(p.x), y: Math.round(p.y) });
   }
 
   // Something the take got through but a reviewer should know about; saved

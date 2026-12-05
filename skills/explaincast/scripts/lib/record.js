@@ -102,7 +102,7 @@ async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot,
     stopping = true;
     await capture.stop();
     await rec.stop(totalMs);
-    return { totalMs, lines: timeline, cards: stage.cards, zooms: stage.zooms, keys: stage.presses, target: video.target.type, ...(stage.warnings.length && { warnings: stage.warnings }) };
+    return { totalMs, lines: timeline, cards: stage.cards, zooms: stage.zooms, keys: stage.presses, moves: stage.moves, target: video.target.type, ...(stage.warnings.length && { warnings: stage.warnings }) };
   } catch (e) {
     stopping = true;
     if (capture?.latest) {

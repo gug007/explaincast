@@ -146,6 +146,7 @@ class WebStage extends Stage {
   }
 
   async glide(x, y, ms) {
+    this.notePointer(x, y, ms);
     await this.page.evaluate(([x, y, ms]) => window.__lc?.moveTo(x, y, ms), [x, y, ms]).catch(() => {});
     this.pointer = { x, y };
     await this.page.mouse.move(x, y);
@@ -168,6 +169,7 @@ class WebStage extends Stage {
   // The real mouse moves in steps with the drawn pointer, so whatever the page
   // drags along stays under it.
   async dragGlide(x, y, ms) {
+    this.notePointer(x, y, ms);
     const from = this.pointer;
     const start = Date.now();
     for (let t = 0; t < 1; await sleep(16)) {
