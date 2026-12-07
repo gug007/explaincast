@@ -3,7 +3,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { makeVoice, narratorOf, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
+const { makeVoice, narratorOf, userSettings, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
 const { post } = require("../skills/explaincast/scripts/lib/openai");
 const { wav } = require("../skills/explaincast/scripts/lib/local");
 
@@ -110,7 +110,7 @@ test("two lines with one id stop the run before anything is voiced", async (t) =
 });
 
 const who = (opts) => {
-  const { engine, voice, kept } = narratorOf({ env: {}, ...opts });
+  const { engine, voice, kept } = narratorOf({ env: {}, settings: {}, ...opts });
   return [engine.name, voice, !!kept];
 };
 
@@ -118,6 +118,27 @@ test("a video with no voice named is spoken by the local voice, or by EXPLAINCAS
   assert.deepStrictEqual(who(), ["local", "af_heart", false]);
   assert.deepStrictEqual(who({ env: { EXPLAINCAST_VOICE: "openai" } }), ["openai", "marin", false]);
   assert.deepStrictEqual(who({ voice: "local", env: { EXPLAINCAST_VOICE: "openai" } }), ["local", "af_heart", false]);
+});
+
+test("the user's settings.json picks the narrator over EXPLAINCAST_VOICE, and video.json over both", () => {
+  const openaiEnv = { EXPLAINCAST_VOICE: "openai" };
+  assert.deepStrictEqual(who({ settings: { voice: "openai/cedar" } }), ["openai", "cedar", false]);
+  assert.deepStrictEqual(who({ settings: { voice: "local/bm_george" }, env: openaiEnv }), ["local", "bm_george", false]);
+  assert.deepStrictEqual(who({ settings: { style: "calm" }, env: openaiEnv }), ["openai", "marin", false]);
+  assert.deepStrictEqual(who({ voice: "local", settings: { voice: "openai" } }), ["local", "af_heart", false]);
+});
+
+test("settings.json is read when it exists and must be JSON", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-settings-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "settings.json");
+  assert.deepStrictEqual(userSettings(file), {});
+  fs.writeFileSync(file, JSON.stringify({ voice: "openai/marin" }));
+  assert.deepStrictEqual(userSettings(file), { voice: "openai/marin" });
+  fs.writeFileSync(file, "null");
+  assert.deepStrictEqual(userSettings(file), {});
+  fs.writeFileSync(file, "{ voice: openai }");
+  assert.throws(() => userSettings(file), /settings\.json isn't JSON/);
 });
 
 test("voice names an engine, one of its voices, or both", () => {
@@ -148,7 +169,7 @@ test("a video already voiced keeps its narrator until video.json names one or --
 test("the local voice stops at a line it cannot say, before anything is voiced", async (t) => {
   const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
   t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
-  const voice = makeVoice({ audioDir, env: {} });
+  const voice = makeVoice({ audioDir, env: {}, settings: {} });
   assert.deepStrictEqual(voice.narrator, { engine: "local", voice: "af_heart", kept: false });
   await assert.rejects(voice.prepare([{ id: "a", text: "Open the café menu." }, { id: "b", text: "Всё готово." }], { dry: true }), /line "b": the local voice speaks English only/);
   const lines = await voice.prepare([{ id: "a", text: "Open the café menu." }], { dry: true });
@@ -180,6 +201,6 @@ test("the cloud voice speaks a line through OpenAI once, and keeps its clip, sta
   assert.deepStrictEqual(calls.map((c) => c.url), ["https://api.openai.com/v1/audio/speech", "https://api.openai.com/v1/audio/transcriptions"]);
   assert.deepStrictEqual(calls[0], { url: calls[0].url, auth: "Bearer sk-test", body: { model: "gpt-4o-mini-tts", voice: "marin", input: "Save it now.", instructions: "plain", response_format: "wav" } });
   assert.strictEqual(fs.readFileSync(path.join(audioDir, "a.txt"), "utf8"), "gpt-4o-mini-tts/marin\nplain\nSave it now.");
-  await makeVoice({ audioDir, style: "plain", env: {} }).prepare(narration);
+  await makeVoice({ audioDir, style: "plain", env: {}, settings: {} }).prepare(narration);
   assert.strictEqual(calls.length, 2);
 });

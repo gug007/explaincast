@@ -85,7 +85,7 @@ async function voice() {
   try {
     narrator = narratorOf({ voice: video.voice, audioDir: dir && path.join(dir, "audio"), respeak: !!o.respeak });
   } catch (e) {
-    return missing.push(`video.json ${e.message}`);
+    return missing.push(video.voice ? `video.json ${e.message}` : e.message);
   }
   if (narrator.engine === openai) {
     if (!openai.hasKey()) missing.push(`an OpenAI API key, for the cloud voice (or "voice": "local" in video.json, which needs none):\n${openai.KEY_STEPS}`);

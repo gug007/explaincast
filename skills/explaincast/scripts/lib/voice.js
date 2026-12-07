@@ -3,6 +3,7 @@
 // onsets so a beat can land an action on a spoken word (and a caption can
 // light the word up).
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { alignWords } = require("./words");
@@ -11,6 +12,25 @@ const openai = require("./openai");
 
 const ENGINES = { local, openai, cloud: openai };
 const SILENT_MS = 3000;
+// The user's own settings, outside the skill's folder so updating the skill
+// keeps them. An app that makes videos with explaincast, like lpm, writes its
+// narrator here.
+const SETTINGS = path.join(os.homedir(), "Library", "Application Support", "explaincast", "settings.json");
+
+function userSettings(file = SETTINGS) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return {};
+    throw e;
+  }
+  try {
+    return JSON.parse(text) ?? {};
+  } catch (e) {
+    throw new Error(`${file} isn't JSON: ${e.message}`);
+  }
+}
 
 // video.json "voice": an engine ("local", "openai"), one of its voices
 // ("af_heart", "marin"), or both ("openai/cedar").
@@ -40,11 +60,13 @@ function spokenBy(audioDir) {
 
 // The video's narrator: the one video.json names; else the one its clips were
 // spoken by, since a second narrator would re-speak every line and a re-cut
-// can't; else EXPLAINCAST_VOICE; else the local voice. `respeak` voices every
-// line again, so it lets go of the clips' narrator.
-function narratorOf({ voice, audioDir, respeak = false, env = process.env } = {}) {
+// can't; else the user's settings.json, read on every run so a change reaches
+// agents already running; else EXPLAINCAST_VOICE, which a running agent keeps
+// from when it started; else the local voice. `respeak` voices every line
+// again, so it lets go of the clips' narrator.
+function narratorOf({ voice, audioDir, respeak = false, env = process.env, settings } = {}) {
   if (voice) return parseVoice(voice);
-  const usual = parseVoice(env.EXPLAINCAST_VOICE || "local");
+  const usual = parseVoice((settings ?? userSettings()).voice || env.EXPLAINCAST_VOICE || "local");
   const clips = !respeak && audioDir ? spokenBy(audioDir) : null;
   const kept = clips && (clips.engine !== usual.engine || clips.voice !== usual.voice);
   return kept ? { ...clips, kept: true } : usual;
@@ -91,8 +113,8 @@ function speaker(pronounce = {}) {
 
 // `tempo` speeds a clip up after it is spoken (pitch kept), before its words
 // are timed, so the onsets match what plays.
-function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, env }) {
-  const narrator = narratorOf({ voice: setting, audioDir, respeak, env });
+function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, env, settings }) {
+  const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings });
   const { engine, voice } = narrator;
   const style = engine.styled ? styled : "";
   const spoken = speaker(pronounce);
@@ -214,4 +236,4 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   return { prepare, narrator: { engine: engine.name, voice, kept: !!narrator.kept }, release: async () => engine.release?.() };
 }
 
-module.exports = { makeVoice, narratorOf, speaker, mapLimit };
+module.exports = { makeVoice, narratorOf, userSettings, speaker, mapLimit };
