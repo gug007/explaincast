@@ -167,3 +167,32 @@ test("a heard entry written for how a word is said stands for the word as writte
   const both = heardTable({ daniel: "daniil" }, { Daniil: "Daniel" });
   assert.deepStrictEqual([...both.as.get("daniel")], ["daniil"], "one word heard for one written, once");
 });
+
+test("a Russian or Ukrainian number matches by its value, in digits or in words, in any case", () => {
+  assert.deepStrictEqual(untimed("Через 55 секунд появится отчёт.", heard("Через пятьдесят пять секунд появится отчёт")), []);
+  assert.deepStrictEqual(untimed("Через пятьдесят пять секунд появится отчёт.", heard("Через 55 секунд появится отчёт")), []);
+  assert.deepStrictEqual(untimed("Не больше пятидесяти пяти минут.", heard("Не больше 55 минут")), []);
+  assert.deepStrictEqual(untimed("За 55 секунд з'явиться звіт.", heard("За п'ятдесят п'ять секунд з'явиться звіт")), []);
+  assert.deepStrictEqual(untimed("Осталось двести пятьдесят мест.", heard("Осталось 250 мест")), []);
+  assert.deepStrictEqual(untimed("Это тысяча двести строк.", heard("Это 1200 строк")), []);
+  assert.deepStrictEqual(untimed("Сто тысяч просмотров.", heard("100000 просмотров")), []);
+});
+
+test("a Russian or Ukrainian year or ordinal matches its digits", () => {
+  assert.deepStrictEqual(untimed("Это было в 2026 году, 3 клика.", heard("Это было в две тысячи двадцать шестом году три клика")), []);
+  assert.deepStrictEqual(untimed("Це було у 2026 році, три кліки.", heard("Це було у дві тисячі двадцять шостому році 3 кліки")), []);
+  assert.deepStrictEqual(untimed("На 5-м шаге всё готово.", heard("На пятом шаге всё готово")), []);
+  assert.deepStrictEqual(untimed("Другий крок простий.", heard("2-й крок простий")), []);
+  assert.deepStrictEqual(untimed("Третья вкладка справа.", heard("3-я вкладка справа")), []);
+  assert.deepStrictEqual(untimed("Это двадцать первый запуск.", heard("Это 21-й запуск")), []);
+});
+
+test("Russian and Ukrainian percent words and split thousands still count as said", () => {
+  assert.deepStrictEqual(untimed("Готово на 50%.", heard("Готово на 50 процентов")), []);
+  assert.deepStrictEqual(untimed("Готово на 50%.", heard("Готово на 50 відсотків")), []);
+  assert.deepStrictEqual(untimed("Первые 1 500 знаков видны.", heard("Первые 1500 знаков видны")), []);
+  assert.deepStrictEqual(untimed("Уже 10 000 установок.", heard("Уже 10000 установок")), []);
+  // Separate numbers stay separate: a countdown is three numbers, not three hundred twenty-one.
+  assert.deepStrictEqual(untimed("Три, два, один, старт.", heard("3 2 1 старт")), []);
+  assert.deepStrictEqual(norm("5-й"), ["five"]);
+});
