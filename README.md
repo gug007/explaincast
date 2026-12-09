@@ -45,6 +45,8 @@ Every run checks the machine first and tells you what is missing. No account or 
 
 By default the narration is spoken on your Mac by [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), and [Whisper](https://github.com/openai/whisper) times its words. It needs no key and sends nothing anywhere. The first video downloads both into `~/Library/Caches/explaincast/voice`, about 1 GB. The local voice speaks English only.
 
+A narration in another language, such as Russian or Ukrainian, is spoken by macOS's own voice for it instead, also free and on your Mac: the best one installed (Premium, then Enhanced, then the built-in one, such as Milena for Russian or Lesya for Ukrainian), with Apple's on-device dictation timing its words. Dictation needs macOS 26 or later and downloads its language from Apple once. For a better voice, download an Enhanced or Premium one in System Settings > Accessibility > Spoken Content > System voice > Manage Voices; `"voice": "apple/Katya"` picks one by name.
+
 For better audio, use the cloud voice from OpenAI. It sounds more natural and speaks other languages, and it needs your own API key ([set it up](#set-up-your-openai-key) once). Then ask the agent for the cloud voice, or choose it yourself:
 
 | For | Set |
@@ -56,6 +58,8 @@ For better audio, use the cloud voice from OpenAI. It sounds more natural and sp
 `settings.json` is read on every run and wins over `EXPLAINCAST_VOICE`, so a change there reaches agents that are already running. It lives outside the skill's folder, so updating the skill keeps it. Apps that make videos with explaincast, like [lpm](https://lpm.cx), keep the voice you pick in their settings there.
 
 The same file can hold the words you want said or heard your way in every video, such as product names and people's names: `{ "pronounce": { "lpm": "l p m" }, "heard": { "clod": "Claude" } }`. Each new video starts with them, under its project's `.explaincast.json`.
+
+In Russian or Ukrainian, the cloud voice's transcript is told the narration's language, read from its letters, and the word check takes numbers written in digits or in words. Set `"language"` (`"en"`, `"ru"`, `"uk"` or another two-letter code) in `video.json` or `.explaincast.json` to name it yourself.
 
 `voice` also takes a voice's name: `af_heart` (the local default), `am_michael`, `bf_emma` or another English [Kokoro voice](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) for the local one, and `marin` (the default) or `cedar` for OpenAI's. A video already voiced keeps its voice until you name another.
 
@@ -129,7 +133,7 @@ Every video, client ones included, uses explaincast's own look by default: a war
 
 ## Good to know
 
-- **The cloud voice sends your narration to OpenAI**, for speech and transcription, on your own key. Check before narrating anything confidential with it. The local voice sends nothing, and the recording stays on your Mac with either.
+- **The cloud voice sends your narration to OpenAI**, for speech and transcription, on your own key. Check before narrating anything confidential with it. A line or a style with a `hide` term stops the run before anything is sent, and each run says how many lines go and adds its calls to the video's `audio/calls.log`. The local voice sends nothing, and the recording stays on your Mac with either.
 - **Nothing is blurred.** The checks flag your own account details, email addresses and any terms you list in `hide`, but they know no other names. For client work, record demo or staging data, or have a web video answer the app's requests with saved data (`mock` in [reference/beats.md](skills/explaincast/reference/beats.md)).
 - **Music:** public videos use "Vastness" by Andrew Ev from [Mixkit](https://mixkit.co/license/#musicFree), free for use in videos. Mixkit's terms forbid redistributing the file, so it isn't in this repo: the first public video downloads it. Set `"music": false` in `video.json` to go without.
 

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { voiceCheck } = require("../skills/explaincast/scripts/lib/qa");
+const { voiceCheck, screenHits } = require("../skills/explaincast/scripts/lib/qa");
 
 const heard = (text, step = 300) => text.split(" ").map((word, i) => ({ word, start: (i * step) / 1000, end: (i * step + 250) / 1000 }));
 
@@ -24,4 +24,12 @@ test("words the voice skipped stay a WARN, and a clean line is OK", () => {
 test("the voice check reads what the voice was asked to say", () => {
   const [c] = voiceCheck([{ id: "a", text: "Restart nginx now.", words: heard("Restart engine x now.") }], { nginx: "engine x" });
   assert.strictEqual(c.level, "OK");
+});
+
+test("a hide term is found on screen whatever its apostrophe, accents or ё", () => {
+  const found = (screen, term) => screenHits(screen, [], [term]).map((h) => h.key);
+  assert.deepStrictEqual(found("З'явиться звіт", "зʼявиться"), ["hide:зʼявиться"]);
+  assert.deepStrictEqual(found("Менеджер: Алена", "Алёна"), ["hide:Алёна"]);
+  assert.deepStrictEqual(found("Open Café Nero", "cafe nero"), ["hide:cafe nero"]);
+  assert.deepStrictEqual(found("Open the settings", "Acme"), []);
 });

@@ -35,11 +35,16 @@ function wordsOf(line) {
   return out;
 }
 
-// Words a line must not end on: "Set / up", "the / Mac".
-const CLINGS = new Set(["a", "an", "the", "to", "of", "on", "in", "at", "by", "your", "its", "and", "or", "so", "set", "sign", "take", "turn", "up", "can", "will", "you", "same", "really"]);
+// Words a line must not end on: "Set / up", "the / Mac", and Russian and
+// Ukrainian prepositions, conjunctions and "не" ("и / включите").
+const CLINGS = new Set([
+  ...["a", "an", "the", "to", "of", "on", "in", "at", "by", "your", "its", "and", "or", "so", "set", "sign", "take", "turn", "up", "can", "will", "you", "same", "really"],
+  ..."в во на и а но с со к ко у о об от до за из по не ни для при без что как".split(" "),
+  ..."і й та з із зі що як але".split(" "),
+]);
 // …nor start on the particle of a phrasal verb ("plugged / in", "shows / up").
 const PARTICLES = new Set(["in", "up", "out", "on", "off", "down", "over", "back"]);
-const capital = (w) => /^[A-Z]/.test(w);
+const capital = (w) => /^\p{Lu}/u.test(w);
 
 // Two balanced lines when the text is longer than one, broken after a
 // comma when one is near the middle and never inside a name or a label
@@ -55,7 +60,7 @@ function wrap(text) {
     let cost = Math.abs(i - mid);
     if (Math.max(i, text.length - i - 1) > LINE_CHARS) cost += 100;
     if (/[,;:.!?]["')]?$/.test(before)) cost -= 10;
-    if (CLINGS.has(before.toLowerCase().replace(/[^a-z]/g, ""))) cost += 30;
+    if (CLINGS.has(before.toLowerCase().replace(/[^\p{L}]/gu, ""))) cost += 30;
     if (capital(before) && capital(after) && !/[,;:.!?]$/.test(before)) cost += 30;
     if (/['’]s$/.test(before)) cost += 30;
     if (PARTICLES.has(after.replace(/[^a-z]/gi, "").toLowerCase()) && /^[a-z]/.test(before)) cost += 30;

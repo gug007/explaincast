@@ -155,7 +155,7 @@ async function transcribe(file) {
 }
 
 const NOT_LATIN = /[^\P{L}\p{Script=Latin}]/u;
-const cannotSay = (text) => (NOT_LATIN.test(text) ? 'the local voice speaks English only; for another language set "voice": "openai" in video.json, which needs an OpenAI API key' : null);
+const cannotSay = (text) => (NOT_LATIN.test(text) ? 'the local voice speaks English only; for another language set "language" in video.json (as in "ru"), and macOS\'s voice for it speaks, or "voice": "openai", which needs an OpenAI API key' : null);
 
 module.exports = {
   name: "local",

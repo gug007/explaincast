@@ -119,3 +119,12 @@ test("the user's settings.json adds its pronounce and heard entries under the pr
   assert.ok(!("voice" in video), "the narrator is read from settings.json on every run instead");
   assert.match(out, /pronounce and heard from .*settings\.json/);
 });
+
+test("a Russian or Ukrainian title names its folder in Latin letters, and a taken name points to --slug", (t) => {
+  const root = tmpRoot(t);
+  const web = ["--url", "http://localhost:3000", "--for", "me"];
+  assert.strictEqual(path.basename(scaffold(t, ["Колесо по клику: что делаем", ...web], root).dir), "koleso-po-kliku-chto-delaem");
+  assert.strictEqual(path.basename(scaffold(t, ["Як працює кошик", ...web], root).dir), "yak-pratsyuye-koshyk");
+  assert.strictEqual(path.basename(scaffold(t, ["How the cart works", ...web], root).dir), "how-the-cart-works");
+  assert.throws(() => scaffold(t, ["Как работает корзина", ...web, "--slug", "koleso-po-kliku-chto-delaem"], root), /for a new video pass --slug <another name>/);
+});

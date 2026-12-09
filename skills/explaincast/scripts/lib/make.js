@@ -27,6 +27,7 @@ const { chooseCover } = require("./coverpick");
 const { audienceOf } = require("./audience");
 const { lookOf } = require("./look");
 const { setHeard } = require("./words");
+const { languageOf, wordsFor } = require("./language");
 
 const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 let o, DIR;
@@ -55,8 +56,9 @@ const checkOnly = !!o.check;
 const audioDir = path.join(DIR, "audio");
 const wantsMusic = video.music ?? audience.music;
 const music = wantsMusic === false ? null : typeof wantsMusic === "string" ? path.resolve(DIR, wantsMusic) : DEFAULT_BED;
-const voice = makeVoice({ audioDir, voice: video.voice, style: video.style || DEFAULT_STYLE, respeak: !!o.respeak, pronounce: video.pronounce, heard: video.heard });
-const NARRATOR = `${voice.narrator.voice}, ${voice.narrator.engine === "local" ? "the local voice" : "OpenAI's"}`;
+const language = languageOf(video);
+const voice = makeVoice({ audioDir, voice: video.voice, style: video.style || DEFAULT_STYLE, respeak: !!o.respeak, pronounce: video.pronounce, heard: video.heard, language, hide: video.hide });
+const NARRATOR = `${voice.narrator.voice}, ${{ local: "the local voice", apple: "macOS's, on this Mac" }[voice.narrator.engine] || "OpenAI's"}`;
 // Printed with every result, for the reply to pass on.
 const BETTER_VOICE = 'better audio: the cloud voice sounds more natural than the local one. Set "voice": "openai" in video.json and take again; it needs an OpenAI API key (https://github.com/gug007/explaincast#voice)';
 const frame = frameFor(video);
@@ -322,7 +324,8 @@ async function makeVertical(lines) {
 function writeYoutube(list) {
   const y = video.youtube;
   if (!y) return;
-  const text = [video.title, "", ...(y.hook || []), "", ...(y.learn?.length ? ["You'll learn:", ...y.learn.map((l) => `- ${l}`), ""] : []), ...(list.length >= 3 ? ["Chapters:", ...list.map((c) => `${mmss(c.ms)} ${c.name}`), ""] : []), `Tags: ${(y.tags || []).join(", ")}`];
+  const say = wordsFor(language);
+  const text = [video.title, "", ...(y.hook || []), "", ...(y.learn?.length ? [say.learn, ...y.learn.map((l) => `- ${l}`), ""] : []), ...(list.length >= 3 ? [say.chapters, ...list.map((c) => `${mmss(c.ms)} ${c.name}`), ""] : []), `${say.tags} ${(y.tags || []).join(", ")}`];
   fs.writeFileSync(path.join(DIR, "youtube.txt"), `${text.join("\n")}\n`);
 }
 
@@ -394,7 +397,7 @@ async function makeThumbnail(file, words, taken) {
 
 function voiceNote() {
   console.log(`voice: ${NARRATOR}${voice.narrator.kept ? ' (kept from this video\'s clips; "voice" in video.json or --respeak changes it)' : ""}`);
-  if (voice.narrator.engine === "local") console.log(BETTER_VOICE);
+  if (voice.narrator.engine === "local" || voice.narrator.engine === "apple") console.log(BETTER_VOICE.replace("the local one", voice.narrator.engine === "apple" ? "macOS's" : "the local one"));
 }
 
 (async () => {

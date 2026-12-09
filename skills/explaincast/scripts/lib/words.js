@@ -25,13 +25,28 @@ const ordinalOf = (w) => ORDINAL_OF[w] || (w.endsWith("y") ? `${w.slice(0, -1)}i
 // "ninety-six percent" in the other are the same three words, and "всё" and
 // "все" (or "café" and "cafe") are the same word. Every dot between digits
 // splits them, so a version reads as its parts ("3.2.7": three two seven), and
-// "5th" reads "fifth". A word spelled from digits keeps them (`digits`), and
-// the words of one written number share an `id` (prefixed by `group`).
+// "5th" reads "fifth". A Russian or Ukrainian ending after a hyphen ("5-й",
+// "90-х", "1-ше") goes, leaving the number, and a year's short "г." or "р."
+// ("2026р.", as Apple's dictation writes "2026 році") reads "year"; "5 г"
+// (grams) stays. Every apostrophe goes, the ʼ
+// Ukrainian writes too (a letter to Unicode), so "зʼявиться" is "з'явиться".
+// A sum with its sign reads as the voice says it: "$34" is "34 dollars" ("€"
+// euros, "£" pounds, "₽" rubles, "₴" hryvnias), since the transcript writes
+// "34 dollars" said as "$34", or as "34$" or "34 $" (the sign after the sum,
+// as Russian and Ukrainian put it). A word spelled from digits keeps them (`digits`), and the words of one
+// written number share an `id` (prefixed by `group`).
 // Each word of the text reduces on its own, so the words of a text are those
 // of its words in turn (captions.js counts on that).
+const CURRENCY = { $: "dollars", "€": "euros", "£": "pounds", "₽": "rubles", "₴": "hryvnias" };
 const tokens = (t, group = "") =>
   t
     .toLowerCase()
+    .replace(/(\d)[-‐‑–]\p{Script=Cyrillic}{1,4}(?![\p{L}\p{N}])/gu, "$1")
+    .replace(/(\d{4})\s?[гр]\.?(?![\p{L}\p{N}])/gu, "$1 year")
+    .replace(/[ʼʻ]/g, "")
+    .replace(/([$€£₽₴])\s?(\d[\d,]*(?:\.\d+)?)/g, (_, sign, sum) => `${sum} ${CURRENCY[sign]}`)
+    .replace(/(\d)\s?([$€£₽₴])/g, (_, digit, sign) => `${digit} ${CURRENCY[sign]}`)
+    .replace(/[$€£₽₴]/g, (sign) => ` ${CURRENCY[sign]} `)
     .replace(/%/g, " percent")
     .replace(/(\d)\.(?=\d)/g, "$1 ")
     .normalize("NFD")
@@ -88,11 +103,29 @@ function setHeard(heard, pronounce) {
 const heardPhrase = (spoken, k, all, i, table) =>
   table.phrases.find(({ h, w }) => h.every((x, n) => spoken[k + n]?.n === x) && w.every((x, n) => all[i + n] === x));
 const SOUND_ALIKE = [["to", "too", "two"], ["for", "four"]];
+// "%" reads "percent" (tokens), which a Russian or Ukrainian line says, and
+// its transcript may write, in its own words.
+const PERCENT = ["percent", ..."процент процента процентов проценты процентам процентами процентах відсоток відсотка відсотки відсотків відсоткам відсотками відсотках".split(" ")];
+// A currency's word, one or many, in English, Russian or Ukrainian, and the
+// short forms a transcript writes ("руб.", "грн"): "$34" reads "34 dollars"
+// (tokens), and a line may say "34 доллара" or "$1" "one dollar".
+const CURRENCIES = [
+  ["dollar", "dollars", ..."доллар доллара долларов доллары долларам долларами долларах долар долара доларів долари доларам доларами доларах".split(" ")],
+  ["euro", "euros", "евро", "євро"],
+  ["pound", "pounds", ..."фунт фунта фунтов фунты фунтам фунтами фунтах фунти фунтів".split(" ")],
+  ["ruble", "rubles", ..."рубль рубля рублей рубли рублям рублями рублях руб".split(" ")],
+  ["hryvnia", "hryvnias", ..."гривна гривны гривен гривне гривну гривной гривня гривні гривень гривню гривнею гривням гривнями гривнях грн".split(" ")],
+];
+// "г." and "р." after a year read "year" (tokens), which a line says in its
+// case; on their own, as a transcript may write them after the year, they
+// stand for it too.
+const YEAR = ["year", ..."год года году годом годе рік року році роком г р".split(" ")];
+const ALIKE = [...SOUND_ALIKE, PERCENT, YEAR, ...CURRENCIES].map((set) => set.map((w) => w.normalize("NFD").replace(/\p{M}/gu, "")));
 const heardAs = (heard, word, table) => !!table.as.get(heard)?.has(word);
 const same = (heard, word, table) =>
   heard === word ||
   heardAs(heard, word, table) ||
-  SOUND_ALIKE.some((set) => set.includes(heard) && set.includes(word)) ||
+  ALIKE.some((set) => set.includes(heard) && set.includes(word)) ||
   (heard.endsWith("s") && word.endsWith("s") && heard.length > 3 && heardAs(heard.slice(0, -1), word.slice(0, -1), table));
 
 // What a number word is worth, cardinal or ordinal ("eighth" is an 8).
@@ -104,22 +137,98 @@ NUMBER_WORDS.set("thousand", { type: "scale", v: 1000 });
 NUMBER_WORDS.set("million", { type: "scale", v: 1e6 });
 for (const [w, k] of [...NUMBER_WORDS]) if (k.type !== "zero") NUMBER_WORDS.set(ordinalOf(w), { ...k, ord: true });
 
+// Russian and Ukrainian number words in their cases, as tokens() reduces them
+// ("трёх" to "трех", "п'ять" to "пять"). A hundred has a word of its own
+// ("двести"), a whole "hundreds" rather than English's "two hundred".
+const CYRILLIC_CARDINALS = [
+  [0, "ноль нуль нуля нулю нолём нулём ноле нуле нулі"],
+  [1, "один одна одно одни одного одной одному одним одну одном одною одних одними одне одної одній"],
+  [2, "два две двух двум двумя дві двох двом двома"],
+  [3, "три трёх трём тремя трьох трьом трьома"],
+  [4, "четыре четырёх четырём четырьмя чотири чотирьох чотирьом чотирма"],
+  [5, "пять пяти пятью п'ять п'яти п'ятьох п'ятьом п'ятьма"],
+  [6, "шесть шести шестью шість шістьох шістьом шістьма"],
+  [7, "семь семи семью сім сімох сімом сімома сьома"],
+  [8, "восемь восьми восемью восьмью вісім вісьмох вісьмом вісьма вісьмома"],
+  [9, "девять девяти девятью дев'ять дев'яти дев'ятьох дев'ятьом дев'ятьма"],
+  [10, "десять десяти десятью десятьох десятьом десятьма"],
+  [40, "сорок сорока"],
+  [50, "пятьдесят пятидесяти пятьюдесятью п'ятдесят п'ятдесяти п'ятдесятьох п'ятдесятьма"],
+  [60, "шестьдесят шестидесяти шестьюдесятью шістдесят шістдесяти шістдесятьох шістдесятьма"],
+  [70, "семьдесят семидесяти семьюдесятью сімдесят сімдесяти сімдесятьох сімдесятьма"],
+  [80, "восемьдесят восьмидесяти восемьюдесятью восьмьюдесятью вісімдесят вісімдесяти вісімдесятьох вісімдесятьма"],
+  [90, "девяносто девяноста дев'яносто дев'яноста"],
+  [100, "сто ста"],
+  [200, "двести двухсот двумстам двумястами двухстах двісті двохсот двомстам двомастами двохстах"],
+  [300, "триста трёхсот трёмстам тремястами трёхстах трьохсот трьомстам трьомастами трьохстах"],
+  [400, "четыреста четырёхсот четырёмстам четырьмястами четырёхстах чотириста чотирьохсот чотирьомстам чотирмастами чотирьохстах"],
+  [500, "пятьсот пятисот пятистам пятьюстами пятистах п'ятсот п'ятистам п'ятьмастами"],
+  [600, "шестьсот шестисот шестистам шестьюстами шестистах шістсот шістьмастами"],
+  [700, "семьсот семисот семистам семьюстами семистах сімсот сімомастами"],
+  [800, "восемьсот восьмисот восьмистам восемьюстами восьмьюстами восьмистах вісімсот вісьмомастами"],
+  [900, "девятьсот девятисот девятистам девятьюстами девятистах дев'ятсот дев'ятисот дев'ятистам дев'ятьмастами дев'ятистах"],
+  [1000, "тысяча тысячи тысяч тысяче тысячу тысячей тысячью тысячам тысячами тысячах тисяча тисячі тисяч тисячу тисячею тисячам тисячами тисячах"],
+  [1e6, "миллион миллиона миллионов миллиону миллионом миллионе миллионы миллионам миллионами миллионах мільйон мільйона мільйонів мільйону мільйоном мільйоні мільйони мільйонам мільйонами мільйонах"],
+];
+// 11 to 19, 20 and 30 decline alike: a stem and its endings.
+const RU_TY = ["ь", "и", "ью"];
+const UK_TY = ["ь", "и", "ьох", "ьом", "ьма"];
+const RU_TEENS = ["одиннадцат", "двенадцат", "тринадцат", "четырнадцат", "пятнадцат", "шестнадцат", "семнадцат", "восемнадцат", "девятнадцат"];
+const UK_TEENS = ["одинадцят", "дванадцят", "тринадцят", "чотирнадцят", "п'ятнадцят", "шістнадцят", "сімнадцят", "вісімнадцят", "дев'ятнадцят"];
+for (const [i, stem] of RU_TEENS.entries()) CYRILLIC_CARDINALS.push([11 + i, RU_TY.map((e) => stem + e).join(" ")]);
+for (const [i, stem] of UK_TEENS.entries()) CYRILLIC_CARDINALS.push([11 + i, UK_TY.map((e) => stem + e).join(" ")]);
+for (const [v, ru, uk] of [[20, "двадцат", "двадцят"], [30, "тридцат", "тридцят"]]) CYRILLIC_CARDINALS.push([v, [...RU_TY.map((e) => ru + e), ...UK_TY.map((e) => uk + e)].join(" ")]);
+// Ordinals are adjectives: a stem and an adjective's endings, "третий" and
+// "третій" a soft one's. Ukrainian "друг-" keeps only the forms Russian
+// doesn't write for "other" or "friend" ("других", "другу").
+const RU_ORD = "ый ой ая ое ые ого ому ым ом ую ых ыми".split(" ");
+const UK_ORD = "ий а е ого ому им ій у ою і их ими ім".split(" ");
+const CYRILLIC_ORDINALS = [
+  [RU_ORD, "перв втор - четверт пят шест седьм восьм девят десят", 1],
+  [RU_ORD, RU_TEENS.join(" "), 11],
+  [UK_ORD, "перш - - четверт п'ят шост сьом восьм дев'ят десят", 1],
+  [UK_ORD, UK_TEENS.join(" "), 11],
+];
+const TENS_ORD = [[RU_ORD, "двадцат тридцат сороков пятидесят шестидесят семидесят восьмидесят девяност"], [UK_ORD, "двадцят тридцят сороков п'ятдесят шістдесят сімдесят вісімдесят дев'яност"]];
+const HUNDREDS_ORD = [[RU_ORD, "сот двухсот трехсот четырехсот пятисот шестисот семисот восьмисот девятисот"], [UK_ORD, "сот двохсот трьохсот чотирьохсот п'ятисот шестисот семисот восьмисот дев'ятисот"]];
+const cyrillicType = (v) => (v === 0 ? "zero" : v < 10 ? "unit" : v < 20 ? "teen" : v < 100 ? "tens" : v < 1000 ? "hundreds" : "scale");
+function addCyrillic(v, forms, ord = false) {
+  for (const f of forms) {
+    const [w] = norm(f);
+    if (w && !NUMBER_WORDS.has(w)) NUMBER_WORDS.set(w, { type: cyrillicType(v), v, ...(ord && { ord: true }) });
+  }
+}
+for (const [v, forms] of CYRILLIC_CARDINALS) addCyrillic(v, forms.split(" "));
+const ordinals = (endings, stems, value) => stems.split(" ").forEach((stem, i) => stem !== "-" && addCyrillic(value(i), endings.map((e) => stem + e), true));
+for (const [endings, stems, from] of CYRILLIC_ORDINALS) ordinals(endings, stems, (i) => from + i);
+for (const [endings, stems] of TENS_ORD) ordinals(endings, stems, (i) => (i + 2) * 10);
+for (const [endings, stems] of HUNDREDS_ORD) ordinals(endings, stems, (i) => (i + 1) * 100);
+addCyrillic(3, ["третий", "третья", "третье", "третьи", "третьего", "третьему", "третьим", "третьем", "третью", "третьей", "третьих", "третьими"], true);
+addCyrillic(3, ["третій", "третя", "третє", "третього", "третьому", "третім", "третю", "третьою", "треті", "третіх", "третіми"], true);
+addCyrillic(2, ["другий", "друге", "другій", "другою", "другі"], true);
+addCyrillic(1000, ["тысячный", "тысячная", "тысячное", "тысячного", "тысячном", "тисячний", "тисячна", "тисячне", "тисячного", "тисячному"], true);
+
 // Whether a number word carries on the number so far: "twenty" then "six",
 // "fifteen" then "hundred", but not "three" then "two" (a version's parts) or
-// "twenty" then "twenty" (a year said in pairs).
+// "twenty" then "twenty" (a year said in pairs). A whole hundred ("двести")
+// follows only a thousand or a million.
 function joins(cur, k) {
   if (cur.last === "a") return k?.type === "hundred" || k?.type === "scale";
   if (!k || cur.last === "ord" || cur.last === "zero" || k.type === "zero") return false;
-  if (k.type === "unit") return ["tens", "hundred", "scale"].includes(cur.last);
-  if (k.type === "teen" || k.type === "tens") return ["hundred", "scale"].includes(cur.last);
+  if (k.type === "unit") return ["tens", "hundred", "hundreds", "scale"].includes(cur.last);
+  if (k.type === "teen" || k.type === "tens") return ["hundred", "hundreds", "scale"].includes(cur.last);
   if (k.type === "hundred") return cur.group > 0 && cur.group < 100;
+  if (k.type === "hundreds") return cur.last === "scale";
   return cur.group > 0;
 }
 
 // The numbers in a run of words (tokens()), by the index they start at:
-// { end, value, digits }. A number written in digits is one number; one in
+// { end, value, digits }. A number written in digits is one number, or with
+// a scale word after it the two are ("10 thousand", "10 тысяч"); one in
 // words is read as people say it ("fifteen hundred", "two thousand twenty
-// six", "a hundred and five").
+// six", "a hundred and five"). The transcript splits a Ukrainian word at its
+// apostrophe ("п'ятий" heard as "п" "ятий"), so two Cyrillic words that make
+// a number word together are read as that word.
 function numbersIn(toks) {
   const found = new Map();
   let cur = null;
@@ -142,9 +251,14 @@ function numbersIn(toks) {
       continue;
     }
     if (t.w === "and" && cur && cur.id == null && (cur.last === "hundred" || cur.last === "scale") && next && !next.digits && joins(cur, NUMBER_WORDS.get(next.w))) continue;
-    const k = NUMBER_WORDS.get(t.w);
+    const glued = !NUMBER_WORDS.has(t.w) && next && !next.digits && /^\p{Script=Cyrillic}+$/u.test(t.w + next.w) && NUMBER_WORDS.get(t.w + next.w);
+    const k = NUMBER_WORDS.get(t.w) || glued;
     if (!k) {
       close(i);
+      continue;
+    }
+    if (cur?.digits && k.type === "scale" && !k.ord && cur.total > 0 && cur.total < 1000) {
+      cur = { start: cur.start, total: cur.total * k.v, group: 0, last: "scale" };
       continue;
     }
     if (!cur || cur.id != null || !joins(cur, k)) {
@@ -154,11 +268,25 @@ function numbersIn(toks) {
     if (k.type === "hundred") cur.group = (cur.group || 1) * 100;
     else if (k.type === "scale") [cur.total, cur.group] = [cur.total + (cur.group || 1) * k.v, 0];
     else cur.group += k.v;
+    if (glued) i++;
     cur.last = k.ord ? "ord" : k.type;
     if (cur.last === "ord" || cur.last === "zero") close(i + 1);
   }
   close(toks.length);
   return found;
+}
+
+// Where a number starting at `k` and worth `value` ends, its thousands
+// written apart ("1,500" heard as "1" "500", or the "1 500" Russian and
+// Ukrainian write), or null.
+function groupsEnd(nums, k, value) {
+  let { digits, end } = nums.get(k);
+  for (let next = nums.get(end); digits && next?.digits?.length === 3; next = nums.get(end)) {
+    digits += next.digits;
+    end = next.end;
+    if (Number(digits) === value) return end;
+  }
+  return null;
 }
 
 // Where a spoken number starting at `k` and worth `value` ends, or null: the
@@ -168,14 +296,7 @@ function numbersIn(toks) {
 function numberEnd(value, nums, k) {
   const s = nums.get(k);
   if (!s) return null;
-  if (s.value === value) return s.end;
-  let { digits, end } = s;
-  for (let next = nums.get(end); digits && next?.digits?.length === 3; next = nums.get(end)) {
-    digits += next.digits;
-    end = next.end;
-    if (Number(digits) === value) return end;
-  }
-  return null;
+  return s.value === value ? s.end : groupsEnd(nums, k, value);
 }
 
 // The words of a transcript, each with its onset. Whisper keeps the "%" of a
@@ -220,6 +341,14 @@ function alignWords(text, words, table = HEARD) {
         i = num.end - 1;
         break;
       }
+      const whole = num && said.get(k);
+      const upTo = whole && groupsEnd(written, num.start, whole.value);
+      if (upTo) {
+        match(num.start, upTo, k, whole.end, (x) => spoken[Math.min(k + (x - num.start), whole.end - 1)].ms);
+        j = whole.end;
+        i = upTo - 1;
+        break;
+      }
       const phrase = heardPhrase(spoken, k, all, i, table);
       if (phrase) {
         match(i, i + phrase.w.length, k, k + phrase.h.length);
@@ -260,37 +389,48 @@ function inContext(list, a, b) {
 }
 
 // The written words the transcript has no match for, in runs, each set
-// against what was heard between its matched neighbours. Nothing heard there
-// means the voice skipped the run ("skipped"). A short run heard as a few
-// other words is most likely a name the transcript spells its own way
-// ("spelling"), and `heard` is the video.json entry that matches it; anything
-// longer may be the voice saying something else ("differs").
-function transcriptGaps(text, words = []) {
-  const { all, times, spoken, heardAt } = alignWords(text, words);
-  const written = text.split(/\s+/).filter(Boolean);
-  const wordOf = written.flatMap((w, n) => norm(w).map(() => n));
-  const said = words.map((w) => (w.word || "").trim());
-  const gaps = [];
+// against what was heard between its matched neighbours: words [i, end] of
+// the text, spoken words [from, to). Nothing heard there means the voice
+// skipped the run ("skipped"). A short run heard as a few other words is most
+// likely a name the transcript spells its own way ("spelling"); anything
+// longer may be the voice saying something else ("differs"). `aligned` is
+// alignWords()'s result.
+function gapRuns({ all, times, spoken, heardAt }) {
+  const runs = [];
   for (let i = 0; i < all.length; i++) {
     if (times[i] != null) continue;
     let end = i;
     while (end + 1 < all.length && times[end + 1] == null) end++;
     const from = i > 0 ? heardAt[i - 1][1] : 0;
     const to = end + 1 < all.length ? heardAt[end + 1][0] : spoken.length;
-    const wrote = all.slice(i, end + 1);
-    const heard = spoken.slice(from, to).map((s) => s.n);
-    const at = from < spoken.length ? spoken[from].src : said.length;
-    const [ha, hb] = heard.length ? [spoken[from].src, spoken[to - 1].src] : [at, at - 1];
-    const kind = !heard.length ? "skipped" : heard.length <= 3 && wrote.length <= 4 ? "spelling" : "differs";
-    gaps.push({
+    const heard = Math.max(0, to - from);
+    const kind = !heard ? "skipped" : heard <= 3 && end - i + 1 <= 4 ? "spelling" : "differs";
+    runs.push({ i, end, from, to, kind });
+    i = end;
+  }
+  return runs;
+}
+
+// gapRuns() as the report shows them: the run in its written context, what
+// was heard there, and for a spelling the video.json "heard" entry that
+// matches it. `table` is the "heard" entries to match by, setHeard's by
+// default.
+function transcriptGaps(text, words = [], table = HEARD) {
+  const aligned = alignWords(text, words, table);
+  const written = text.split(/\s+/).filter(Boolean);
+  const wordOf = written.flatMap((w, n) => norm(w).map(() => n));
+  const said = words.map((w) => (w.word || "").trim());
+  return gapRuns(aligned).map(({ i, end, from, to, kind }) => {
+    const heard = aligned.spoken.slice(from, to).map((s) => s.n);
+    const at = from < aligned.spoken.length ? aligned.spoken[from].src : said.length;
+    const [ha, hb] = heard.length ? [aligned.spoken[from].src, aligned.spoken[to - 1].src] : [at, at - 1];
+    return {
       kind,
       wrote: inContext(written, wordOf[i], wordOf[end]),
       heard: inContext(said, ha, hb),
-      ...(kind === "spelling" && { entry: { [heard.join(" ")]: wrote.join(" ") } }),
-    });
-    i = end;
-  }
-  return gaps;
+      ...(kind === "spelling" && { entry: { [heard.join(" ")]: aligned.all.slice(i, end + 1).join(" ") } }),
+    };
+  });
 }
 
 // An onset for every word of `text`; a word the transcript missed is placed
@@ -315,6 +455,25 @@ function findPhrase(all, want, from = 0) {
     if (want.every((w, k) => all[i + k] === w)) return i;
   }
   return -1;
+}
+
+// Whether `text` names `term` (video.json "hide"), however either is
+// written: the term's words in a row, the last one in its other forms too.
+// An English word may take an "s" ("Acme's"); a Russian or Ukrainian one,
+// whose cases change its ending, is matched by its start without the closing
+// vowel when four letters or more remain ("Иванов" in "Иванова", "Колесо" in
+// "колеса", "Мария" in "Марию").
+const CYRILLIC_WORD = /^\p{Script=Cyrillic}+$/u;
+function mentions(text, term) {
+  const all = norm(text);
+  const want = norm(String(term));
+  if (!want.length) return false;
+  const last = want.length - 1;
+  const stem = CYRILLIC_WORD.test(want[last]) ? want[last].replace(/[аяоеыиуюьіє]$/u, "") : null;
+  const forms = [want[last], `${want[last]}s`, `${want[last]}es`];
+  const fits = (w, k) => (k < last ? w === want[k] : stem ? w === want[k] || (stem.length >= 4 && w.startsWith(stem)) : forms.includes(w));
+  for (let i = 0; i + want.length <= all.length; i++) if (want.every((_, k) => fits(all[i + k], k))) return true;
+  return false;
 }
 
 // The narration clock a stage keeps: which line is playing, when it started,
@@ -451,4 +610,4 @@ class Timing {
   }
 }
 
-module.exports = { sleep, norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, heardTable, Timing };
+module.exports = { sleep, norm, alignWords, gapRuns, transcriptGaps, onsets, findPhrase, mentions, setHeard, heardTable, Timing };

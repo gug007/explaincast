@@ -126,3 +126,15 @@ test("a treatment names its subject, its look and its scenes", () => {
   assert.ok(check({ subject: "A page.", look: "Its own.", scenes: [] }).some((e) => /no "scenes"/.test(e)));
   assert.ok(check({ look: "Its own.", scenes: [{ id: "page" }, { id: "x", shows: "y" }, { id: "x", shows: "z" }] }).length === 3);
 });
+
+test("a language is a two-letter code", () => {
+  assert.deepStrictEqual(checkVideo({ ...ok, language: "uk" }, okBeats), { errors: [], warnings: [] });
+  assert.match(checkVideo({ ...ok, language: "Ukrainian" }, okBeats).errors.join("\n"), /"language" is a two-letter code/);
+});
+
+test("a hide term in the title or the narration is a warning, since the video would show it", () => {
+  const { warnings } = checkVideo({ ...ok, hide: ["Start", "Колесо", "absent"] }, okBeats);
+  assert.deepStrictEqual(warnings, ['"Start" (video.json hide) is in line "start": the cards show the title, and the captions and transcript.txt the narration, so it would be in the video']);
+  const ru = { ...ok, title: "Как крутить колеса", hide: ["Колесо"] };
+  assert.match(checkVideo(ru, okBeats).warnings.join("\n"), /"Колесо" \(video.json hide\) is in the title/);
+});

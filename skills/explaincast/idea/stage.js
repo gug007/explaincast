@@ -380,8 +380,9 @@
     const content = [...rects.map((x) => x.r), ...drawn.map((n) => n.getBoundingClientRect())];
     if (content.length) {
       const bottom = Math.max(...content.map((r) => r.bottom)), right = Math.max(...content.map((r) => r.right));
-      if (bottom < H * 0.62 || right < W * 0.62) emptyLines++;
-      if (emptyLines === 2) issues.push(`most of the stage stays empty (content ends at ${Math.round(right)}×${Math.round(bottom)} of ${W}×${H}); give the scene the whole stage under the headline`);
+      // Reported on the second mostly empty line, never on a full one after it.
+      const empty = bottom < H * 0.62 || right < W * 0.62;
+      if (empty && ++emptyLines === 2) issues.push(`most of the stage stays empty (content ends at ${Math.round(right)}×${Math.round(bottom)} of ${W}×${H}); give the scene the whole stage under the headline`);
     }
     return issues.filter((m) => !reported.has(m) && reported.add(m));
   }

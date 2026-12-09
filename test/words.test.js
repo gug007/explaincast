@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, heardTable, Timing } = require("../skills/explaincast/scripts/lib/words");
+const { norm, alignWords, transcriptGaps, onsets, findPhrase, mentions, setHeard, heardTable, Timing } = require("../skills/explaincast/scripts/lib/words");
 
 const heard = (text, step = 300) => text.split(" ").map((word, i) => ({ word, start: (i * step) / 1000, end: (i * step + 250) / 1000 }));
 
@@ -166,4 +166,88 @@ test("a heard entry written for how a word is said stands for the word as writte
   assert.ok(timed(alignWords("Open lpm now", heard("Open lpn now"), table)));
   const both = heardTable({ daniel: "daniil" }, { Daniil: "Daniel" });
   assert.deepStrictEqual([...both.as.get("daniel")], ["daniil"], "one word heard for one written, once");
+});
+
+test("a Russian or Ukrainian number matches by its value, in digits or in words, in any case", () => {
+  assert.deepStrictEqual(untimed("Через 55 секунд появится отчёт.", heard("Через пятьдесят пять секунд появится отчёт")), []);
+  assert.deepStrictEqual(untimed("Через пятьдесят пять секунд появится отчёт.", heard("Через 55 секунд появится отчёт")), []);
+  assert.deepStrictEqual(untimed("Не больше пятидесяти пяти минут.", heard("Не больше 55 минут")), []);
+  assert.deepStrictEqual(untimed("За 55 секунд з'явиться звіт.", heard("За п'ятдесят п'ять секунд з'явиться звіт")), []);
+  assert.deepStrictEqual(untimed("Осталось двести пятьдесят мест.", heard("Осталось 250 мест")), []);
+  assert.deepStrictEqual(untimed("Это тысяча двести строк.", heard("Это 1200 строк")), []);
+  assert.deepStrictEqual(untimed("Сто тысяч просмотров.", heard("100000 просмотров")), []);
+});
+
+test("a Russian or Ukrainian year or ordinal matches its digits", () => {
+  assert.deepStrictEqual(untimed("Это было в 2026 году, 3 клика.", heard("Это было в две тысячи двадцать шестом году три клика")), []);
+  assert.deepStrictEqual(untimed("Це було у 2026 році, три кліки.", heard("Це було у дві тисячі двадцять шостому році 3 кліки")), []);
+  assert.deepStrictEqual(untimed("На 5-м шаге всё готово.", heard("На пятом шаге всё готово")), []);
+  assert.deepStrictEqual(untimed("Другий крок простий.", heard("2-й крок простий")), []);
+  assert.deepStrictEqual(untimed("Третья вкладка справа.", heard("3-я вкладка справа")), []);
+  assert.deepStrictEqual(untimed("Это двадцать первый запуск.", heard("Это 21-й запуск")), []);
+});
+
+test("Russian and Ukrainian percent words and split thousands still count as said", () => {
+  assert.deepStrictEqual(untimed("Готово на 50%.", heard("Готово на 50 процентов")), []);
+  assert.deepStrictEqual(untimed("Готово на 50%.", heard("Готово на 50 відсотків")), []);
+  assert.deepStrictEqual(untimed("Первые 1 500 знаков видны.", heard("Первые 1500 знаков видны")), []);
+  assert.deepStrictEqual(untimed("Уже 10 000 установок.", heard("Уже 10000 установок")), []);
+  // Separate numbers stay separate: a countdown is three numbers, not three hundred twenty-one.
+  assert.deepStrictEqual(untimed("Три, два, один, старт.", heard("3 2 1 старт")), []);
+  assert.deepStrictEqual(norm("5-й"), ["five"]);
+});
+
+test("every Ukrainian apostrophe reads alike: ʼ, ’ and '", () => {
+  assert.deepStrictEqual(norm("зʼявиться"), norm("з'явиться"));
+  assert.deepStrictEqual(norm("з’явиться"), norm("з'явиться"));
+  assert.deepStrictEqual(untimed("Кнопка зʼявиться за пʼять секунд.", heard("Кнопка з'явиться за 5 секунд")), []);
+});
+
+test("a number word the transcript splits at its apostrophe still reads as the number", () => {
+  // Whisper gives "п'ятий" as two words, "п" and "ятий" (seen live).
+  assert.deepStrictEqual(untimed("З першого по 5-й день тижня.", heard("З першого по п ятий день тижня")), []);
+  assert.deepStrictEqual(untimed("Ще 90 днів.", heard("Ще дев яносто днів")), []);
+  assert.deepStrictEqual(untimed("Потім 5 днів, з першого.", heard("Потім п ять днів з першого")), []);
+});
+
+test("a sum with its currency sign reads as the voice says it", () => {
+  // Whisper writes "34 dollars" said as "$34": the word had no match, so a line ending on it was spoken again.
+  assert.deepStrictEqual(norm("$34."), ["thirty", "four", "dollars"]);
+  assert.deepStrictEqual(untimed("You are owed 34 dollars.", heard("You are owed $34.")), []);
+  assert.deepStrictEqual(untimed("It costs $1,500 a year.", heard("It costs 1,500 dollars a year")), []);
+  assert.deepStrictEqual(untimed("A $1 fee.", heard("A one dollar fee")), []);
+  assert.deepStrictEqual(untimed("Pay €20 now.", heard("Pay 20 euros now")), []);
+  assert.deepStrictEqual(untimed("Вам должны 34 доллара.", heard("Вам должны $34.")), []);
+  assert.deepStrictEqual(untimed("Вам винні 34 долари.", heard("Вам винні $34.")), []);
+  // Apple's dictation puts the sign after the sum, and shortens the word.
+  assert.deepStrictEqual(untimed("Вам винні 34 долари.", heard("Вам винні 34$")), []);
+  assert.deepStrictEqual(untimed("Больше 10 000 рублей.", heard("Больше 10 000 руб.")), []);
+  assert.deepStrictEqual(untimed("Ціна 99 гривень.", heard("Ціна 99 ₴")), []);
+});
+
+test("a year's short form reads as the year said in full", () => {
+  // Apple's dictation writes "2026 році" as "2026р.".
+  assert.deepStrictEqual(untimed("У 2026 році так роблять усі.", heard("У 2026р. так роблять усі")), []);
+  assert.deepStrictEqual(untimed("В 2026 году так делают все.", heard("В 2026 г. так делают все")), []);
+  assert.deepStrictEqual(norm("5 г сахара"), ["five", "г", "сахара"], "grams stay grams");
+});
+
+test("digits with a scale word after them are one number", () => {
+  assert.deepStrictEqual(untimed("Якщо сума більша за 10 000 гривень.", heard("Якщо сума більша за 10 тисяч гривень")), []);
+  assert.deepStrictEqual(untimed("Больше 10 тысяч рублей.", heard("Больше 10000 рублей")), []);
+  assert.deepStrictEqual(untimed("About 10 thousand users.", heard("About 10,000 users")), []);
+  assert.deepStrictEqual(untimed("We had 3,000 users.", heard("We had 3 thousand users")), []);
+});
+
+test("a hide term is found in its other forms, and not inside other words", () => {
+  assert.ok(mentions("Позвоните Иванову завтра.", "Иванов"));
+  assert.ok(mentions("Колеса крутятся.", "Колесо"));
+  assert.ok(mentions("Спросите Марию.", "Мария"));
+  assert.ok(mentions("Зʼявиться у Колесі.", "колесо"));
+  assert.ok(mentions("Open Acme's plan, then two Acmes.", "Acme"));
+  assert.ok(mentions("Open ACME Cloud now.", "acme cloud"));
+  assert.ok(!mentions("Run the problem fix.", "Rob"));
+  assert.ok(!mentions("About starting a project.", "Start"));
+  assert.ok(!mentions("Ленты нет.", "Лена"), "a short Cyrillic name is matched whole");
+  assert.ok(!mentions("Open it.", ""));
 });
