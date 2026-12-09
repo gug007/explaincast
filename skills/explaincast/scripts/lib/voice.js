@@ -215,7 +215,12 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
       heard.push(w.map((x) => x.word).join(" "));
       console.log(`audio ${line.id}: clip missed "${missed.join(" ")}", speaking again (${attempt}/3)`);
     }
-    throw new Error(`audio ${line.id}: the voice keeps dropping words; rephrase the line.\n  text:  ${spoken(line.text)}\n${heard.map((h, i) => `  try ${i + 1}: ${h}`).join("\n")}`);
+    // The last clip failed the check too. Without its stamp the next run
+    // speaks the line again rather than keeping that clip as if it were good;
+    // the clip itself stays to be listened to.
+    fs.rmSync(path.join(audioDir, `${line.id}.txt`), { force: true });
+    fs.rmSync(path.join(audioDir, `${line.id}.words.json`), { force: true });
+    throw new Error(`audio ${line.id}: the voice keeps dropping words; rephrase the line.\n  text:  ${spoken(line.text)}\n${heard.map((h, i) => `  try ${i + 1}: ${h}`).join("\n")}\n  the last try is ${path.join(audioDir, `${line.id}.wav`)}; the next run speaks the line again`);
   }
 
   // What a cloud voice is about to be sent: the text of every line it speaks,
