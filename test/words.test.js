@@ -225,6 +225,13 @@ test("a sum with its currency sign reads as the voice says it", () => {
   assert.deepStrictEqual(untimed("Ціна 99 гривень.", heard("Ціна 99 ₴")), []);
 });
 
+test("a year's short form reads as the year said in full", () => {
+  // Apple's dictation writes "2026 році" as "2026р.".
+  assert.deepStrictEqual(untimed("У 2026 році так роблять усі.", heard("У 2026р. так роблять усі")), []);
+  assert.deepStrictEqual(untimed("В 2026 году так делают все.", heard("В 2026 г. так делают все")), []);
+  assert.deepStrictEqual(norm("5 г сахара"), ["five", "г", "сахара"], "grams stay grams");
+});
+
 test("digits with a scale word after them are one number", () => {
   assert.deepStrictEqual(untimed("Якщо сума більша за 10 000 гривень.", heard("Якщо сума більша за 10 тисяч гривень")), []);
   assert.deepStrictEqual(untimed("Больше 10 тысяч рублей.", heard("Больше 10000 рублей")), []);

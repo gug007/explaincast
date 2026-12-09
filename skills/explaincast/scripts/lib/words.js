@@ -26,7 +26,9 @@ const ordinalOf = (w) => ORDINAL_OF[w] || (w.endsWith("y") ? `${w.slice(0, -1)}i
 // "все" (or "café" and "cafe") are the same word. Every dot between digits
 // splits them, so a version reads as its parts ("3.2.7": three two seven), and
 // "5th" reads "fifth". A Russian or Ukrainian ending after a hyphen ("5-й",
-// "90-х", "1-ше") goes, leaving the number. Every apostrophe goes, the ʼ
+// "90-х", "1-ше") goes, leaving the number, and a year's short "г." or "р."
+// ("2026р.", as Apple's dictation writes "2026 році") reads "year"; "5 г"
+// (grams) stays. Every apostrophe goes, the ʼ
 // Ukrainian writes too (a letter to Unicode), so "зʼявиться" is "з'явиться".
 // A sum with its sign reads as the voice says it: "$34" is "34 dollars" ("€"
 // euros, "£" pounds, "₽" rubles, "₴" hryvnias), since the transcript writes
@@ -40,6 +42,7 @@ const tokens = (t, group = "") =>
   t
     .toLowerCase()
     .replace(/(\d)[-‐‑–]\p{Script=Cyrillic}{1,4}(?![\p{L}\p{N}])/gu, "$1")
+    .replace(/(\d{4})\s?[гр]\.?(?![\p{L}\p{N}])/gu, "$1 year")
     .replace(/[ʼʻ]/g, "")
     .replace(/([$€£₽₴])\s?(\d[\d,]*(?:\.\d+)?)/g, (_, sign, sum) => `${sum} ${CURRENCY[sign]}`)
     .replace(/(\d)\s?([$€£₽₴])/g, (_, digit, sign) => `${digit} ${CURRENCY[sign]}`)
@@ -113,7 +116,11 @@ const CURRENCIES = [
   ["ruble", "rubles", ..."рубль рубля рублей рубли рублям рублями рублях руб".split(" ")],
   ["hryvnia", "hryvnias", ..."гривна гривны гривен гривне гривну гривной гривня гривні гривень гривню гривнею гривням гривнями гривнях грн".split(" ")],
 ];
-const ALIKE = [...SOUND_ALIKE, PERCENT, ...CURRENCIES].map((set) => set.map((w) => w.normalize("NFD").replace(/\p{M}/gu, "")));
+// "г." and "р." after a year read "year" (tokens), which a line says in its
+// case; on their own, as a transcript may write them after the year, they
+// stand for it too.
+const YEAR = ["year", ..."год года году годом годе рік року році роком г р".split(" ")];
+const ALIKE = [...SOUND_ALIKE, PERCENT, YEAR, ...CURRENCIES].map((set) => set.map((w) => w.normalize("NFD").replace(/\p{M}/gu, "")));
 const heardAs = (heard, word, table) => !!table.as.get(heard)?.has(word);
 const same = (heard, word, table) =>
   heard === word ||
