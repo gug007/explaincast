@@ -8,13 +8,17 @@ const { checkVideo } = require("../skills/explaincast/scripts/lib/lint");
 
 const NEW = path.join(__dirname, "../skills/explaincast/scripts/new.js");
 
-// Runs new.js in `root` (a fresh temp folder, removed after the test) and returns the video's folder.
-function scaffold(t, args, root) {
-  if (!root) {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-new-"));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  }
-  const out = execFileSync(process.execPath, [NEW, ...args], { cwd: root, env: { ...process.env, EXPLAINCAST_DIR: root }, encoding: "utf8" });
+// A fresh temp folder, removed after the test.
+function tmpRoot(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-new-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+// Runs new.js in `root` (tmpRoot's by default), which is also its home, so the
+// user's own settings.json stays out of it; returns the video's folder.
+function scaffold(t, args, root = tmpRoot(t)) {
+  const out = execFileSync(process.execPath, [NEW, ...args], { cwd: root, env: { ...process.env, EXPLAINCAST_DIR: root, HOME: root }, encoding: "utf8" });
   return { root, dir: out.trim().split("\n").pop(), out };
 }
 
@@ -75,8 +79,7 @@ test("a page that loads a missing local file is an error; a TODO outside the kit
 });
 
 test("a project's look reaches video.json with its files named from the project", (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-new-")));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tmpRoot(t);
   fs.writeFileSync(path.join(root, ".explaincast.json"), JSON.stringify({ for: "client", look: { canvas: "#0e2a3c", ink: "#ffffff", font: "brand/Sans-Bold.woff2", logo: "brand/logo.svg" } }));
   const { dir } = scaffold(t, ["Checkout", "--url", "http://localhost:3000"], root);
   const { video } = load(dir);
@@ -94,12 +97,25 @@ test("a web or app video gets no page", (t) => {
 });
 
 test("a project's web clock and mock reach a video that names its own URL, with the mock's files named from the project", (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-new-")));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tmpRoot(t);
   const mock = { "**/api/user": "fixtures/user.json", "**/api/plan": { name: "Team" } };
   fs.writeFileSync(path.join(root, ".explaincast.json"), JSON.stringify({ for: "me", target: { type: "web", url: "http://localhost:3000", clock: "2026-03-14T10:00", mock } }));
   const want = { clock: "2026-03-14T10:00", mock: { "**/api/user": path.join(root, "fixtures/user.json"), "**/api/plan": { name: "Team" } } };
   assert.deepStrictEqual(load(scaffold(t, ["Checkout"], root).dir).video.target, { type: "web", url: "http://localhost:3000", ...want });
   assert.deepStrictEqual(load(scaffold(t, ["Settings", "--url", "http://localhost:3000/settings"], root).dir).video.target, { type: "web", url: "http://localhost:3000/settings", ...want });
   assert.deepStrictEqual(load(scaffold(t, ["Notes", "--app", "Notes"], root).dir).video.target, { type: "window", app: "Notes" });
+});
+
+test("the user's settings.json adds its pronounce and heard entries under the project's", (t) => {
+  const root = tmpRoot(t);
+  const settings = path.join(root, "Library", "Application Support", "explaincast");
+  fs.mkdirSync(settings, { recursive: true });
+  fs.writeFileSync(path.join(settings, "settings.json"), JSON.stringify({ voice: "openai", pronounce: { lpm: "l p m", nginx: "engine x" }, heard: { clod: "claude" } }));
+  fs.writeFileSync(path.join(root, ".explaincast.json"), JSON.stringify({ pronounce: { nginx: "N jinx" } }));
+  const { dir, out } = scaffold(t, ["Words", ...IDEA], root);
+  const { video } = load(dir);
+  assert.deepStrictEqual(video.pronounce, { lpm: "l p m", nginx: "N jinx" });
+  assert.deepStrictEqual(video.heard, { clod: "claude" });
+  assert.ok(!("voice" in video), "the narrator is read from settings.json on every run instead");
+  assert.match(out, /pronounce and heard from .*settings\.json/);
 });

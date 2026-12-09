@@ -47,4 +47,4 @@ function fixtureProblems(t, dir = null) {
   return problems;
 }
 
-module.exports = { mockRoutes, mockFrom, fixtureProblems };
+module.exports = { mockRoutes, mockFrom, fixtureProblems, isMap };

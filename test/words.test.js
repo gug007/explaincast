@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, Timing } = require("../skills/explaincast/scripts/lib/words");
+const { norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, heardTable, Timing } = require("../skills/explaincast/scripts/lib/words");
 
 const heard = (text, step = 300) => text.split(" ").map((word, i) => ({ word, start: (i * step) / 1000, end: (i * step + 250) / 1000 }));
 
@@ -145,4 +145,25 @@ test("an action that can't reach its word in time is reported, once the timing i
   stage.line = { ...stage.line, words: [] };
   await stage.holdForCue("save", 500);
   assert.strictEqual(warnings.length, 1, "a dry run's estimate only logs");
+});
+
+const timed = ({ times }) => times.every((t) => t != null);
+
+test("a pronounce entry matches its word however the transcript writes it, as said or as written", () => {
+  const table = heardTable({}, { lpm: "l p m", Auth0: "auth zero" });
+  assert.ok(timed(alignWords("Open l p m, then auth zero.", heard("Open LPM, then Auth0."), table)), "the line as said, heard as written");
+  assert.ok(timed(alignWords("Open lpm, then Auth0.", heard("Open l p m, then auth zero."), table)), "the line as written, heard as said");
+  assert.ok(!timed(alignWords("Open lpm, then Auth0.", heard("Open l p m, then auth zero."), heardTable())), "without the entries");
+  setHeard({}, { lpm: "l p m" });
+  const cue = alignWords("Open lpm now", heard("Open l p m now"));
+  setHeard();
+  assert.ok(timed(cue), "setHeard's table is the default");
+});
+
+test("a heard entry written for how a word is said stands for the word as written too", () => {
+  const table = heardTable({ lpn: "l p m" }, { lpm: "l p m" });
+  assert.ok(timed(alignWords("Open l p m now", heard("Open lpn now"), table)));
+  assert.ok(timed(alignWords("Open lpm now", heard("Open lpn now"), table)));
+  const both = heardTable({ daniel: "daniil" }, { Daniil: "Daniel" });
+  assert.deepStrictEqual([...both.as.get("daniel")], ["daniil"], "one word heard for one written, once");
 });

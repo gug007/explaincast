@@ -6,9 +6,9 @@ const { parseArgs } = require("util");
 const FLAGS = {
   "speak-only": "voice the narration and print its real length, without a take",
   "no-audio": "dry run: no voice, no render; frames/ shows each line's end",
-  "mux-only": "render the last take again without recording, after a music or zooms change",
+  "mux-only": "render the last take again without recording, whatever has changed since",
   respeak: "voice every line again, even where its text is unchanged",
-  fresh: "record a new take even where the last dry run would do as it is",
+  fresh: "record a new take even where the current take or the last dry run would do as it is",
 };
 
 const usage = (script) => `usage: ${script} <video folder or slug> [flags]\n${Object.entries(FLAGS).map(([k, v]) => `  --${k.padEnd(11)} ${v}`).join("\n")}`;

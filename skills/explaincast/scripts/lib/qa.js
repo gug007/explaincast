@@ -181,7 +181,7 @@ function voiceCheck(lines, pronounce) {
       const { level, what, todo } = GAP_SAYS[g.kind];
       const entry = g.entry && Object.entries(g.entry).map(([h, w]) => `{ ${JSON.stringify(h)}: ${JSON.stringify(w)} }`)[0];
       const fix = entry
-        ? `If the two sound alike, add to video.json "heard": ${entry}. If they don't, the voice said it wrong: reword the line or add a "pronounce" entry, then take again.`
+        ? `If the two sound alike, add to video.json "heard": ${entry} and run take.sh again; it renders this take again without recording unless the entry moves a cue. If they don't, the voice said it wrong: reword the line or add a "pronounce" entry, then take again.`
         : todo;
       checks.push({ level, check: "voice", message: `line "${line.id}": ${what}\n  wrote  ${g.wrote}\n  heard  ${g.heard}\n  ${fix}` });
     }

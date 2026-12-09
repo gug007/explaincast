@@ -6,14 +6,16 @@
 // stage to draw its scenes on, with the kit beside it in idea/.
 // The nearest .explaincast.json up from the current folder supplies the
 // project's defaults: target, for, brand, look, hide, pronounce, heard, voice,
-// style, vertical.
+// style, vertical. The user's settings.json adds its own "pronounce" and
+// "heard" entries under the project's.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { parseArgs } = require("util");
 const { AUDIENCES } = require("./lib/audience");
 const { isFontFile } = require("./lib/look");
-const { mockFrom } = require("./lib/fixtures");
+const { mockFrom, isMap } = require("./lib/fixtures");
+const { userSettings, SETTINGS } = require("./lib/settings");
 
 const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--vertical] [--force]';
 const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style", "vertical"];
@@ -58,6 +60,28 @@ function projectDefaults(from = process.cwd()) {
   }
 }
 
+// The user's own words for every video, settings.json "pronounce" and "heard"
+// (a product or a person's name the voice or the transcript gets wrong), under
+// the project's entries for the same words.
+function withUserWords(defaults) {
+  let settings;
+  try {
+    settings = userSettings();
+  } catch (e) {
+    fail(e.message);
+  }
+  const out = { ...defaults };
+  const from = [];
+  for (const k of ["pronounce", "heard"]) {
+    const mine = settings[k];
+    if (!isMap(mine) || !Object.keys(mine).length) continue;
+    out[k] = { ...mine, ...defaults[k] };
+    from.push(k);
+  }
+  if (from.length) console.log(`${from.join(" and ")} from ${SETTINGS}`);
+  return out;
+}
+
 function slugOf(title) {
   const slug = title.toLowerCase().replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-") || "video";
   return slug.length <= MAX_SLUG ? slug : slug.slice(0, Math.max(slug.lastIndexOf("-", MAX_SLUG), 1));
@@ -70,7 +94,7 @@ const { values: o, positionals } = parseArgs({
 });
 const title = positionals[0];
 if (!title) fail(USAGE);
-const defaults = projectDefaults();
+const defaults = withUserWords(projectDefaults());
 // A project's web "clock" and "mock" stay with a video that names its own URL.
 const fixed = ({ type, clock, mock } = {}) => (type === "web" ? { ...(clock != null && { clock }), ...(mock != null && { mock }) } : {});
 const target = o.url ? { type: "web", url: o.url, ...fixed(defaults.target) } : o.file ? { type: "web", file: o.file, cursor: false } : o.app ? { type: "window", app: o.app } : defaults.target;

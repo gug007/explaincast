@@ -55,6 +55,8 @@ For better audio, use the cloud voice from OpenAI. It sounds more natural and sp
 
 `settings.json` is read on every run and wins over `EXPLAINCAST_VOICE`, so a change there reaches agents that are already running. It lives outside the skill's folder, so updating the skill keeps it. Apps that make videos with explaincast, like [lpm](https://lpm.cx), keep the voice you pick in their settings there.
 
+The same file can hold the words you want said or heard your way in every video, such as product names and people's names: `{ "pronounce": { "lpm": "l p m" }, "heard": { "clod": "Claude" } }`. Each new video starts with them, under its project's `.explaincast.json`.
+
 `voice` also takes a voice's name: `af_heart` (the local default), `am_michael`, `bf_emma` or another English [Kokoro voice](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) for the local one, and `marin` (the default) or `cedar` for OpenAI's. A video already voiced keeps its voice until you name another.
 
 ### Set up your OpenAI key

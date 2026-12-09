@@ -79,11 +79,14 @@ async function speak(text, { voice, style, label }) {
   return Buffer.from(await res.arrayBuffer());
 }
 
-async function transcribe(wav, { label }) {
+// `names` (voice.js namesIn) are the line's names as written, which Whisper
+// then spells that way.
+async function transcribe(wav, { label, names }) {
   const form = new FormData();
   form.append("model", "whisper-1");
   form.append("response_format", "verbose_json");
   form.append("timestamp_granularities[]", "word");
+  if (names) form.append("prompt", names);
   form.append("file", new Blob([fs.readFileSync(wav)], { type: "audio/wav" }), path.basename(wav));
   const res = await post("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",

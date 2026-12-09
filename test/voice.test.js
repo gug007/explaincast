@@ -3,7 +3,8 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { makeVoice, narratorOf, userSettings, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
+const { makeVoice, narratorOf, namesIn, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
+const { userSettings } = require("../skills/explaincast/scripts/lib/settings");
 const { post } = require("../skills/explaincast/scripts/lib/openai");
 const { wav } = require("../skills/explaincast/scripts/lib/local");
 
@@ -176,7 +177,10 @@ test("the local voice stops at a line it cannot say, before anything is voiced",
   assert.strictEqual(lines[0].ms, 4 * 370 + 500);
 });
 
-test("the cloud voice speaks a line through OpenAI once, and keeps its clip, stamp and words", async (t) => {
+// OpenAI as the cloud voice sees it, for one test: a speech call answers with
+// a clip, a transcription call with `heard`. Returns the clips' folder and
+// every call made ({ url, auth, body, prompt }).
+function cloudVoice(t, heard) {
   const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
   const real = { fetch: global.fetch, key: process.env.OPENAI_API_KEY };
   t.after(() => {
@@ -188,11 +192,17 @@ test("the cloud voice speaks a line through OpenAI once, and keeps its clip, sta
   t.mock.method(console, "log", () => {});
   process.env.OPENAI_API_KEY = "sk-test";
   const calls = [];
-  const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it", start: 0.2, end: 0.3 }, { word: "now.", start: 0.3, end: 0.5 }];
   global.fetch = async (url, init) => {
-    calls.push({ url, auth: init.headers.Authorization, body: typeof init.body === "string" ? JSON.parse(init.body) : null });
+    const form = init.body instanceof FormData;
+    calls.push({ url, auth: init.headers.Authorization, body: typeof init.body === "string" ? JSON.parse(init.body) : null, ...(form && { prompt: init.body.get("prompt") }) });
     return url.endsWith("/speech") ? new Response(wav(new Float32Array(12000).fill(0.1))) : new Response(JSON.stringify({ words: heard }));
   };
+  return { audioDir, calls };
+}
+
+test("the cloud voice speaks a line through OpenAI once, and keeps its clip, stamp and words", async (t) => {
+  const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it", start: 0.2, end: 0.3 }, { word: "now.", start: 0.3, end: 0.5 }];
+  const { audioDir, calls } = cloudVoice(t, heard);
   const narration = [{ id: "a", text: "Save *it* now." }];
   const voice = makeVoice({ audioDir, voice: "openai", style: "plain", env: {} });
   assert.deepStrictEqual(voice.narrator, { engine: "openai", voice: "marin", kept: false });
@@ -203,4 +213,21 @@ test("the cloud voice speaks a line through OpenAI once, and keeps its clip, sta
   assert.strictEqual(fs.readFileSync(path.join(audioDir, "a.txt"), "utf8"), "gpt-4o-mini-tts/marin\nplain\nSave it now.");
   await makeVoice({ audioDir, style: "plain", env: {}, settings: {} }).prepare(narration);
   assert.strictEqual(calls.length, 2);
+});
+
+test("the transcriber is given the line's names, as written", () => {
+  const text = "Claude reads it. Then ask Claude's agent in lpm to open tmp.txt with Auth0 and the *Save* button, so I'm sure.";
+  assert.strictEqual(namesIn(text, { lpm: "l p m", nginx: "engine x" }), "Claude, tmp.txt, Auth0, Save, lpm");
+  assert.strictEqual(namesIn("Open the menu."), "");
+  assert.strictEqual(namesIn("Ask Codex: Then check GPT-5 and iOS."), "Codex, GPT-5, iOS");
+});
+
+test("a word said as pronounce asks, and written as written, is no reason to speak a line again", async (t) => {
+  const heard = ["Open", "LPM", "and", "ask", "Claude."].map((word, i) => ({ word, start: i * 0.2, end: i * 0.2 + 0.15 }));
+  const { audioDir, calls } = cloudVoice(t, heard);
+  const voice = makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, pronounce: { lpm: "l p m" } });
+  const [line] = await voice.prepare([{ id: "a", text: "Open lpm and ask Claude." }]);
+  assert.deepStrictEqual(line.words, heard);
+  assert.strictEqual(calls.length, 2, "spoken once");
+  assert.strictEqual(calls[1].prompt, "Claude, lpm");
 });

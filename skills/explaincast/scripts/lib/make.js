@@ -13,7 +13,7 @@ const { videoGraph, frameAssets, frameBox, editZooms, CAPTURE_IN, SCREENCAST_IN 
 const { keyBadges, renderKeyBadges } = require("./keycaps");
 const { makeVoice } = require("./voice");
 const { DEFAULT_BED, RATE, soundtrack } = require("./mix");
-const { beginTake, failTake, promote, finishDryTake, takeKey, dryTakeFor, useDryTake } = require("./takes");
+const { beginTake, failTake, promote, finishDryTake, takeKey, dryTakeFor, useDryTake, currentTakeFor } = require("./takes");
 const { exitOnSignals, runTeardown, onTeardown } = require("./teardown");
 const { fitLines } = require("./fit");
 const { lintDir, youtubeTodo } = require("./lint");
@@ -48,13 +48,13 @@ const VOICE_SHAPE = { level: true, brightness: -16.5 };
 
 const video = JSON.parse(fs.readFileSync(path.join(DIR, "video.json"), "utf8"));
 const audience = audienceOf(video);
-setHeard(video.heard);
+setHeard(video.heard, video.pronounce);
 const dry = !!o["no-audio"];
 const muxOnly = !!o["mux-only"];
 const audioDir = path.join(DIR, "audio");
 const wantsMusic = video.music ?? audience.music;
 const music = wantsMusic === false ? null : typeof wantsMusic === "string" ? path.resolve(DIR, wantsMusic) : DEFAULT_BED;
-const voice = makeVoice({ audioDir, voice: video.voice, style: video.style || DEFAULT_STYLE, respeak: !!o.respeak, pronounce: video.pronounce });
+const voice = makeVoice({ audioDir, voice: video.voice, style: video.style || DEFAULT_STYLE, respeak: !!o.respeak, pronounce: video.pronounce, heard: video.heard });
 const NARRATOR = `${voice.narrator.voice}, ${voice.narrator.engine === "local" ? "the local voice" : "OpenAI's"}`;
 // Printed with every result, for the reply to pass on.
 const BETTER_VOICE = 'better audio: the cloud voice sounds more natural than the local one. Set "voice": "openai" in video.json and take again; it needs an OpenAI API key (https://github.com/gug007/explaincast#voice)';
@@ -71,19 +71,30 @@ const P = { raw: path.join(DIR, "record.mkv"), timeline: path.join(DIR, "timelin
 // A clean dry run on the real clips, made from the same script, clips and
 // page, is the take this one would record again; the render uses it as it is.
 const SAME = `the same ${video.target.file ? "video.json, beats.js, clips and page" : "video.json, beats.js and clips"}`;
+const FRESH = "--fresh records a new one, as after a change to the app or its data";
 function useDryRun(key) {
   const kept = dryTakeFor(DIR, key);
   if (!kept) return false;
   const min = Math.round((Date.now() - fs.statSync(kept.timeline).mtimeMs) / 60000);
   const { archived } = useDryTake(DIR, kept, MEDIA);
-  console.log(`take ${kept.id}: the dry run ${min ? `${min} min ago` : "just now"} recorded ${SAME} with no warnings, so it is the take (--fresh records a new one, as after a change to the app or its data)`);
+  console.log(`take ${kept.id}: the dry run ${min ? `${min} min ago` : "just now"} recorded ${SAME} with no warnings, so it is the take (${FRESH})`);
   if (archived) console.log(`the previous take moved to ${archived}`);
+  return true;
+}
+
+// The current take, recorded from the same script, clips and page with no
+// warnings, is rendered again as it is: a change to the render's keys, a
+// line's chapter or a "heard" entry that moves no cue needs no new recording.
+function useCurrentTake(key) {
+  const current = currentTakeFor(DIR, key);
+  if (!current) return false;
+  console.log(`take ${current.take}: recorded from ${SAME} with no warnings, so it renders again without recording (${FRESH})`);
   return true;
 }
 
 async function record(lines) {
   const key = takeKey(DIR, video, lines);
-  if (!dry && !o.fresh && useDryRun(key)) return;
+  if (!dry && !o.fresh && (useCurrentTake(key) || useDryRun(key))) return;
   const beats = require(path.join(DIR, "beats.js"));
   const framesDir = path.join(DIR, "frames");
   fs.rmSync(framesDir, { recursive: true, force: true });
@@ -105,7 +116,8 @@ async function record(lines) {
   timeline.take = take.id;
   // Every line on its real clip and no warnings: the dry run is the take.
   const keep = dry && lines.every((l) => l.silent || l.wav) && !timeline.warnings?.length;
-  if (keep) timeline.reuse = key;
+  timeline.key = key;
+  if (keep) timeline.reuse = true;
   fs.writeFileSync(take.timeline, JSON.stringify(timeline, null, 2));
   console.log(`recorded ${(timeline.totalMs / 1000).toFixed(1)}s (${voice.narrator.voice})`);
   for (const w of timeline.warnings || []) console.log(`  warning (${w.kind}${w.line ? `, line ${w.line}` : ""}): ${w.message}`);

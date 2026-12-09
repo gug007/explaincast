@@ -3,10 +3,12 @@
 // that finishes replaces the video's current one, whose files move into its
 // own folder; a take that fails or is interrupted never touches them. A clean
 // dry run on the real clips keeps its capture, and the next take uses it
-// instead of recording the same thing again.
+// instead of recording the same thing again; so does a run after a take that
+// nothing it was recorded from has changed since.
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { alignWords, heardTable } = require("./words");
 
 const TAKES = "_takes";
 const SCRIPT_FILES = ["video.json", "beats.js"];
@@ -104,16 +106,24 @@ function promote(dir, take, media) {
 }
 
 // What a recording depends on, as one hash: video.json without its
-// render-only keys, beats.js, every line's clip and word onsets, the files a
-// mock answers with, and for an idea, the page and the kit beside it.
-// `lines` are the narration as voice.js prepared it.
+// render-only keys or a line's "chapter", beats.js, every line's clip, word
+// onsets and where each written word falls in them, the files a mock answers
+// with, and for an idea, the page and the kit beside it. "heard" and
+// "pronounce" count only through those clips and word times, so an entry that
+// moves no cue leaves the take as good as new. `lines` are the narration as
+// voice.js prepared it.
+const BY_EFFECT = ["heard", "pronounce"];
 function takeKey(dir, video, lines) {
   const h = crypto.createHash("sha1");
   const file = (f) => h.update(`\n${f}\n`).update(fs.existsSync(f) ? fs.readFileSync(f) : "missing");
-  h.update(JSON.stringify(Object.fromEntries(Object.entries(video).filter(([k]) => !RENDER_ONLY.includes(k)))));
+  const script = Object.fromEntries(Object.entries(video).filter(([k]) => !RENDER_ONLY.includes(k) && !BY_EFFECT.includes(k)));
+  script.narration = script.narration?.map(({ chapter, ...line }) => line);
+  h.update(JSON.stringify(script));
   file(path.join(dir, "beats.js"));
+  const table = heardTable(video.heard, video.pronounce);
   for (const l of lines) {
     h.update(`\n${l.id} ${l.ms} ${JSON.stringify(l.words || null)}`);
+    if (l.text && l.words) h.update(` ${JSON.stringify(alignWords(l.text, l.words, table).times)}`);
     if (l.wav) file(l.wav);
   }
   const t = video.target || {};
@@ -152,15 +162,21 @@ function dropKeptDryRuns(dir) {
   }
 }
 
-// The newest take, when it is a dry run kept for `key` with no warnings: a
-// new recording would only make the same take again. Null otherwise.
+// A take's timeline, when its capture is still there and it was recorded for
+// `key` with no warnings: a new recording would only make the same take
+// again. Null otherwise.
+function cleanTake(raw, file, key) {
+  const timeline = fs.existsSync(raw) && readTimeline(file);
+  return timeline && timeline.key === key && !timeline.warnings?.length ? timeline : null;
+}
+
+// The newest take, when it is a dry run kept for `key`.
 function dryTakeFor(dir, key) {
   const id = takeFolders(dir).at(-1);
   if (!id?.endsWith("-dry")) return null;
   const folder = path.join(dir, TAKES, id);
   const take = { id, folder, dry: true, raw: path.join(folder, "record.mkv"), timeline: path.join(folder, "timeline.json") };
-  const timeline = fs.existsSync(take.raw) && readTimeline(take.timeline);
-  return timeline && timeline.reuse === key && !timeline.warnings?.length ? take : null;
+  return cleanTake(take.raw, take.timeline, key)?.reuse ? take : null;
 }
 
 // The dry run made the take: its log carries on with the render, and once
@@ -175,9 +191,13 @@ function useDryTake(dir, take, media) {
   return { archived, stopLog };
 }
 
+// The video's current take, when it is clean for `key`: the render can use it
+// as it is. Its timeline, or null.
+const currentTakeFor = (dir, key) => cleanTake(path.join(dir, "record.mkv"), path.join(dir, "timeline.json"), key);
+
 function freeFolder(base) {
   if (!fs.existsSync(base)) return base;
   for (let i = 2; ; i++) if (!fs.existsSync(`${base}-${i}`)) return `${base}-${i}`;
 }
 
-module.exports = { beginTake, failTake, promote, finishDryTake, takeKey, dryTakeFor, useDryTake, RENDER_ONLY };
+module.exports = { beginTake, failTake, promote, finishDryTake, takeKey, dryTakeFor, useDryTake, currentTakeFor, RENDER_ONLY };

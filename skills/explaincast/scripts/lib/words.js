@@ -49,29 +49,47 @@ const norm = (t) => tokens(t).map((x) => x.w);
 // How the transcript spells what the voice says right (video.json "heard"): a
 // heard word for a written one ({ "sas": "sass" }), or either side a phrase
 // ({ "karucapatogac": "karutsa patoghits dot" }). Both sides reduce as words do.
-let HEARD_AS = {};
-let HEARD_PHRASES = [];
-function setHeard(map = {}) {
-  HEARD_AS = {};
-  HEARD_PHRASES = [];
-  for (const [k, v] of Object.entries(map)) {
-    const h = norm(k);
-    const w = norm(v);
-    if (!h.length || !w.length) continue;
-    if (h.length === 1 && w.length === 1) HEARD_AS[h[0]] = w[0];
-    else HEARD_PHRASES.push({ h, w });
+// Every "pronounce" entry is one too, both ways round, since the transcript
+// writes "lpm" said as "l p m" either way; and a "heard" entry for how a word
+// is said ({ "lpn": "l p m" }) also stands for the word as written ("lpm").
+function heardTable(heard, pronounce) {
+  const as = new Map();
+  const phrases = [];
+  const add = (h, w) => {
+    if (!h.length || !w.length || h.join(" ") === w.join(" ")) return;
+    if (h.length === 1 && w.length === 1) as.set(h[0], (as.get(h[0]) || new Set()).add(w[0]));
+    else phrases.push({ h, w });
+  };
+  const writtenFor = new Map();
+  for (const [word, say] of Object.entries(pronounce || {})) {
+    const [w, s] = [norm(word), norm(String(say))];
+    add(s, w);
+    add(w, s);
+    if (w.length) writtenFor.set(s.join(" "), w);
   }
+  for (const [k, v] of Object.entries(heard || {})) {
+    const [h, w] = [norm(k), norm(String(v))];
+    add(h, w);
+    if (writtenFor.has(w.join(" "))) add(h, writtenFor.get(w.join(" ")));
+  }
+  return { as, phrases };
+}
+
+let HEARD = heardTable();
+function setHeard(heard, pronounce) {
+  HEARD = heardTable(heard, pronounce);
 }
 
 // A "heard" phrase spoken at `k` that stands for the written words at `i`.
-const heardPhrase = (spoken, k, all, i) =>
-  HEARD_PHRASES.find(({ h, w }) => h.every((x, n) => spoken[k + n]?.n === x) && w.every((x, n) => all[i + n] === x));
+const heardPhrase = (spoken, k, all, i, table) =>
+  table.phrases.find(({ h, w }) => h.every((x, n) => spoken[k + n]?.n === x) && w.every((x, n) => all[i + n] === x));
 const SOUND_ALIKE = [["to", "too", "two"], ["for", "four"]];
-const same = (heard, word) =>
+const heardAs = (heard, word, table) => !!table.as.get(heard)?.has(word);
+const same = (heard, word, table) =>
   heard === word ||
-  HEARD_AS[heard] === word ||
+  heardAs(heard, word, table) ||
   SOUND_ALIKE.some((set) => set.includes(heard) && set.includes(word)) ||
-  (heard.endsWith("s") && word.endsWith("s") && heard.length > 3 && HEARD_AS[heard.slice(0, -1)] === word.slice(0, -1));
+  (heard.endsWith("s") && word.endsWith("s") && heard.length > 3 && heardAs(heard.slice(0, -1), word.slice(0, -1), table));
 
 // What a number word is worth, cardinal or ordinal ("eighth" is an 8).
 const NUMBER_WORDS = new Map();
@@ -174,8 +192,9 @@ function spokenWords(words = []) {
 // transcript has no match for it. A number is matched whole, by its value, so
 // the way the transcript writes it doesn't matter; every word of it gets a
 // time from the spoken number, in step where the two have as many words.
-// `heardAt` holds the spoken words [from, to) each matched word took.
-function alignWords(text, words) {
+// `heardAt` holds the spoken words [from, to) each matched word took. `table`
+// is the "heard" entries to match by (heardTable), setHeard's by default.
+function alignWords(text, words, table = HEARD) {
   const script = tokens(text);
   const all = script.map((t) => t.w);
   const spoken = spokenWords(words || []);
@@ -197,14 +216,14 @@ function alignWords(text, words) {
         i = num.end - 1;
         break;
       }
-      const phrase = heardPhrase(spoken, k, all, i);
+      const phrase = heardPhrase(spoken, k, all, i, table);
       if (phrase) {
         match(i, i + phrase.w.length, k, k + phrase.h.length);
         j = k + phrase.h.length;
         i += phrase.w.length - 1;
         break;
       }
-      if (same(spoken[k].n, all[i])) {
+      if (same(spoken[k].n, all[i], table)) {
         match(i, i + 1, k, k + 1);
         j = k + 1;
         break;
@@ -380,4 +399,4 @@ class Timing {
   }
 }
 
-module.exports = { sleep, norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, Timing };
+module.exports = { sleep, norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, heardTable, Timing };

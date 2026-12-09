@@ -3,34 +3,15 @@
 // onsets so a beat can land an action on a spoken word (and a caption can
 // light the word up).
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { alignWords } = require("./words");
+const { alignWords, heardTable } = require("./words");
+const { userSettings } = require("./settings");
 const local = require("./local");
 const openai = require("./openai");
 
 const ENGINES = { local, openai, cloud: openai };
 const SILENT_MS = 3000;
-// The user's own settings, outside the skill's folder so updating the skill
-// keeps them. An app that makes videos with explaincast, like lpm, writes its
-// narrator here.
-const SETTINGS = path.join(os.homedir(), "Library", "Application Support", "explaincast", "settings.json");
-
-function userSettings(file = SETTINGS) {
-  let text;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch (e) {
-    if (e.code === "ENOENT") return {};
-    throw e;
-  }
-  try {
-    return JSON.parse(text) ?? {};
-  } catch (e) {
-    throw new Error(`${file} isn't JSON: ${e.message}`);
-  }
-}
 
 // video.json "voice": an engine ("local", "openai"), one of its voices
 // ("af_heart", "marin"), or both ("openai/cedar").
@@ -106,22 +87,43 @@ async function mapLimit(items, limit, fn) {
 // video.json "pronounce" swaps a word for how the voice should say it (the
 // captions keep the written one); `*word*` marks a highlight, never read aloud.
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wordRe = (word, flags) => new RegExp(`\\b${escapeRe(word)}\\b`, flags);
 function speaker(pronounce = {}) {
-  const rules = Object.entries(pronounce).map(([word, say]) => [new RegExp(`\\b${escapeRe(word)}\\b`, "g"), say]);
+  const rules = Object.entries(pronounce).map(([word, say]) => [wordRe(word, "g"), say]);
   return (text) => rules.reduce((t, [re, say]) => t.replace(re, say), text.replace(/\*/g, ""));
+}
+
+// The names in a line, as written, for the transcriber to spell them by
+// ("Claude", not "clod"): a word with a capital past its sentence's start, a
+// digit among letters, or a dot, dash or slash inside, and every word
+// "pronounce" respells.
+const looksNamed = (w) => (/\p{L}/u.test(w) && /\p{N}/u.test(w)) || /\p{L}[./_-]\p{L}/u.test(w);
+function namesIn(text, pronounce) {
+  const names = new Set();
+  const words = text.replace(/\*/g, "").split(/\s+/).filter(Boolean);
+  words.forEach((raw, i) => {
+    const w = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").replace(/['’]s$/u, "");
+    if (w.replace(/['’].*$/u, "").length < 2) return;
+    const opens = i === 0 || /[.!?:]["'”’)]*$/u.test(words[i - 1]);
+    if (/\p{Lu}/u.test(opens ? w.slice(1) : w) || looksNamed(w)) names.add(w);
+  });
+  for (const word of Object.keys(pronounce || {})) if (wordRe(word).test(text)) names.add(word);
+  return [...names].join(", ");
 }
 
 // `tempo` speeds a clip up after it is spoken (pitch kept), before its words
 // are timed, so the onsets match what plays.
-function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, env, settings }) {
+function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, env, settings }) {
   const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings });
   const { engine, voice } = narrator;
   const style = engine.styled ? styled : "";
   const spoken = speaker(pronounce);
+  const table = heardTable(heard, pronounce);
   // A voice can swallow a short closing sentence; a clip has to carry every
-  // word (in particular the last ones).
+  // word (in particular the last ones). A word the transcript writes as
+  // written rather than as "pronounce" has it said ("LPM" for "l p m") counts.
   function missingWords(line, words) {
-    const { all, times } = alignWords(spoken(line.text), words);
+    const { all, times } = alignWords(spoken(line.text), words, table);
     const missed = all.filter((_, i) => times[i] == null);
     const tailLost = times.slice(-2).some((t) => t == null);
     return missed.length > all.length * 0.15 || tailLost ? missed : [];
@@ -173,7 +175,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   async function words(line, wav) {
     const file = path.join(audioDir, `${line.id}.words.json`);
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
-    const out = await engine.transcribe(wav, { label: `words ${line.id}` });
+    const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce) });
     fs.writeFileSync(file, JSON.stringify(out));
     return out;
   }
@@ -236,4 +238,4 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   return { prepare, narrator: { engine: engine.name, voice, kept: !!narrator.kept }, release: async () => engine.release?.() };
 }
 
-module.exports = { makeVoice, narratorOf, userSettings, speaker, mapLimit };
+module.exports = { makeVoice, narratorOf, speaker, namesIn, mapLimit };

@@ -27,7 +27,7 @@ A video keeps the voice its clips were spoken by until `voice` names another or 
 2. Learn the subject from its source or by using it, then write `video.json` and `beats.js`. For an idea, write `video.json`'s `treatment` first (what the subject is made of, its look, its scenes), then draw those scenes in the page. [reference/beats.md](reference/beats.md) has every field and call.
 3. Run `${CLAUDE_SKILL_DIR}/scripts/take.sh <folder> --speak-only`. It voices the lines and prints the video's real length. Every later run reuses each clip whose text is unchanged.
 4. Run `${CLAUDE_SKILL_DIR}/scripts/take.sh <folder> --no-audio`, a free dry run that proves every beat on the real timing. `frames/` shows the window at each line's end, without cards or zooms. A dry run on step 3's clips with no warnings is kept as the take.
-5. Run `${CLAUDE_SKILL_DIR}/scripts/take.sh <folder>` in the foreground to record and render. When the last run was a kept dry run and `video.json`, `beats.js`, the clips and an idea's page are unchanged, it renders that recording without recording again. Changes to `music`, `look`, `zooms`, `keys`, `speedUpWaits`, `cover`, `youtube`, `hide`, `title`, `brand` or `vertical` still count as unchanged. Otherwise it records in real time and then renders, so give the command a timeout well past the length step 3 printed. Pass `--fresh` to record anyway, as after a change to the app or its data since the dry run.
+5. Run `${CLAUDE_SKILL_DIR}/scripts/take.sh <folder>` in the foreground to record and render. When the current take or a kept dry run had no warnings and `video.json`, `beats.js`, the clips and an idea's page are unchanged since, it renders that recording again without recording. Changes to `music`, `look`, `zooms`, `keys`, `speedUpWaits`, `cover`, `youtube`, `hide`, `title`, `brand`, `vertical` or a line's `chapter` still count as unchanged, and so does a `heard` entry that moves no word's timing. Otherwise it records in real time and then renders, so give the command a timeout well past the length step 3 printed. Pass `--fresh` to record anyway, as after a change to the app or its data since that recording.
 6. Fix every warning, read `qa/report.json`, and look at `qa/sheet.jpg`, which has a tile for each line, card and zoom, and at `thumbnail.jpg`, whose moment the report's `thumbnail` names. A FAIL means the video isn't ready. A pass covers only what the report lists, so judge the tiles yourself.
 7. End the reply with the MP4's absolute path on a line of its own, whole as the run's `done ->` line prints it, so it opens with a click; never a folder followed by file names. For a vertical video, end with the `vertical ->` line's path instead, with the landscape MP4's on the line before it. When the run's last lines name the local voice, also add this note to every such reply, as a paragraph of its own on two lines, worded and formatted exactly:
 
@@ -36,7 +36,7 @@ A video keeps the voice its clips were spoken by until `voice` names another or 
    This video uses the local voice. Add an OpenAI API key, then say `use cloud voice` and I'll record it again.
    ```
 
-Any change to the narration or the beats needs a new take. `--mux-only` renders the last take again without recording, after changing `music`, `look`, `vertical` or a recorded zoom (`zooms`). `--respeak` voices every line again, for a clip that came out wrong.
+Any other change to the narration or the beats needs a new take. `--mux-only` renders the last take again without recording, whatever has changed since. `--respeak` voices every line again, for a clip that came out wrong.
 
 ## Target
 
@@ -67,7 +67,7 @@ When a desktop app also has a web build or a demo mode, record that with `--url`
 
 Every audience, `client` included, uses explaincast's own look by default: a warm canvas, a serif and soft colour pools behind the cards, the thumbnail and the window. A client video needs no `look`; leave it out to keep the default. For a client's brand, set `look` (its colours, a font file and a logo for the closing card, see [reference/beats.md](reference/beats.md)) from what the user gives you, and never guess a brand's colours.
 
-A project can set defaults in `.explaincast.json` at its root: `target`, `for`, `brand`, `look`, `hide`, `pronounce`, `heard`, `voice`, `style`, `vertical`.
+A project can set defaults in `.explaincast.json` at its root: `target`, `for`, `brand`, `look`, `hide`, `pronounce`, `heard`, `voice`, `style`, `vertical`. The user's own `pronounce` and `heard` entries, in `settings.json` beside `voice`, go into every new video under the project's. When a video needs an entry for a name that will come up again, such as a product or a person, add it to `settings.json` as well.
 
 ## Rules
 
