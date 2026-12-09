@@ -244,3 +244,18 @@ test("a video with no language sends the transcriber none, as before", async (t)
   await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Save." }]);
   assert.strictEqual(calls[1].language, null);
 });
+
+test("--respeak speaks again a line whose text is unchanged, and a re-cut still never speaks", async (t) => {
+  const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it.", start: 0.2, end: 0.4 }];
+  const { audioDir, calls } = cloudVoice(t, heard);
+  const narration = [{ id: "a", text: "Save it." }];
+  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, ...opts });
+  await voice().prepare(narration);
+  assert.strictEqual(calls.length, 2);
+  await voice().prepare(narration);
+  assert.strictEqual(calls.length, 2, "an unchanged line keeps its clip");
+  await voice({ respeak: true }).prepare(narration, { cachedOnly: true });
+  assert.strictEqual(calls.length, 2, "a re-cut never speaks");
+  await voice({ respeak: true }).prepare(narration);
+  assert.deepStrictEqual(calls.slice(2).map((c) => c.url.split("/").at(-1)), ["speech", "transcriptions"]);
+});

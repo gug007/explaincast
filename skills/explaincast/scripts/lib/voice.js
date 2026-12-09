@@ -144,11 +144,14 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
 
   // `cachedOnly` (a re-cut) never speaks: a line whose clip no longer
   // matches its text stops the run, since the new clip changes the timing.
+  // `respeak` speaks even a line whose clip is for this very text, unless the
+  // voice would only say it the same way again.
   async function tts(line, { fresh = false, cachedOnly = false } = {}) {
     const wav = path.join(audioDir, `${line.id}.wav`);
     const stamp = path.join(audioDir, `${line.id}.txt`);
     const key = `${head}\n${style}\n${spoken(line.text)}`;
-    if (!fresh && fs.existsSync(wav) && fs.existsSync(stamp)) {
+    const again = fresh || (respeak && engine.respeaks && !cachedOnly);
+    if (!again && fs.existsSync(wav) && fs.existsSync(stamp)) {
       const had = fs.readFileSync(stamp, "utf8");
       if (had === key) return { wav, cached: true };
       if (keepsSpokenClip(had, key)) {
