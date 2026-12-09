@@ -203,6 +203,20 @@ test("every Ukrainian apostrophe reads alike: ʼ, ’ and '", () => {
   assert.deepStrictEqual(untimed("Кнопка зʼявиться за пʼять секунд.", heard("Кнопка з'явиться за 5 секунд")), []);
 });
 
+test("a number word the transcript splits at its apostrophe still reads as the number", () => {
+  // Whisper gives "п'ятий" as two words, "п" and "ятий" (seen live).
+  assert.deepStrictEqual(untimed("З першого по 5-й день тижня.", heard("З першого по п ятий день тижня")), []);
+  assert.deepStrictEqual(untimed("Ще 90 днів.", heard("Ще дев яносто днів")), []);
+  assert.deepStrictEqual(untimed("Потім 5 днів, з першого.", heard("Потім п ять днів з першого")), []);
+});
+
+test("digits with a scale word after them are one number", () => {
+  assert.deepStrictEqual(untimed("Якщо сума більша за 10 000 гривень.", heard("Якщо сума більша за 10 тисяч гривень")), []);
+  assert.deepStrictEqual(untimed("Больше 10 тысяч рублей.", heard("Больше 10000 рублей")), []);
+  assert.deepStrictEqual(untimed("About 10 thousand users.", heard("About 10,000 users")), []);
+  assert.deepStrictEqual(untimed("We had 3,000 users.", heard("We had 3 thousand users")), []);
+});
+
 test("a hide term is found in its other forms, and not inside other words", () => {
   assert.ok(mentions("Позвоните Иванову завтра.", "Иванов"));
   assert.ok(mentions("Колеса крутятся.", "Колесо"));

@@ -199,9 +199,12 @@ function joins(cur, k) {
 }
 
 // The numbers in a run of words (tokens()), by the index they start at:
-// { end, value, digits }. A number written in digits is one number; one in
+// { end, value, digits }. A number written in digits is one number, or with
+// a scale word after it the two are ("10 thousand", "10 тысяч"); one in
 // words is read as people say it ("fifteen hundred", "two thousand twenty
-// six", "a hundred and five").
+// six", "a hundred and five"). The transcript splits a Ukrainian word at its
+// apostrophe ("п'ятий" heard as "п" "ятий"), so two Cyrillic words that make
+// a number word together are read as that word.
 function numbersIn(toks) {
   const found = new Map();
   let cur = null;
@@ -224,9 +227,14 @@ function numbersIn(toks) {
       continue;
     }
     if (t.w === "and" && cur && cur.id == null && (cur.last === "hundred" || cur.last === "scale") && next && !next.digits && joins(cur, NUMBER_WORDS.get(next.w))) continue;
-    const k = NUMBER_WORDS.get(t.w);
+    const glued = !NUMBER_WORDS.has(t.w) && next && !next.digits && /^\p{Script=Cyrillic}+$/u.test(t.w + next.w) && NUMBER_WORDS.get(t.w + next.w);
+    const k = NUMBER_WORDS.get(t.w) || glued;
     if (!k) {
       close(i);
+      continue;
+    }
+    if (cur?.digits && k.type === "scale" && !k.ord && cur.total > 0 && cur.total < 1000) {
+      cur = { start: cur.start, total: cur.total * k.v, group: 0, last: "scale" };
       continue;
     }
     if (!cur || cur.id != null || !joins(cur, k)) {
@@ -236,6 +244,7 @@ function numbersIn(toks) {
     if (k.type === "hundred") cur.group = (cur.group || 1) * 100;
     else if (k.type === "scale") [cur.total, cur.group] = [cur.total + (cur.group || 1) * k.v, 0];
     else cur.group += k.v;
+    if (glued) i++;
     cur.last = k.ord ? "ord" : k.type;
     if (cur.last === "ord" || cur.last === "zero") close(i + 1);
   }
