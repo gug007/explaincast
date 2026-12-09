@@ -6,7 +6,7 @@
 // stage to draw its scenes on, with the kit beside it in idea/.
 // The nearest .explaincast.json up from the current folder supplies the
 // project's defaults: target, for, brand, look, hide, pronounce, heard, voice,
-// style, vertical. The user's settings.json adds its own "pronounce" and
+// style, language, vertical. The user's settings.json adds its own "pronounce" and
 // "heard" entries under the project's.
 const fs = require("fs");
 const os = require("os");
@@ -18,7 +18,7 @@ const { mockFrom, isMap } = require("./lib/fixtures");
 const { userSettings, SETTINGS } = require("./lib/settings");
 
 const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--vertical] [--force]';
-const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style", "vertical"];
+const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style", "language", "vertical"];
 const MAX_SLUG = 60;
 const KIT = path.join(__dirname, "..", "idea");
 const KIT_FILES = ["stage.css", "stage.js", "windows.css", "LICENSE-lucide.txt"];

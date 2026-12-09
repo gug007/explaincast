@@ -112,8 +112,9 @@ function namesIn(text, pronounce) {
 }
 
 // `tempo` speeds a clip up after it is spoken (pitch kept), before its words
-// are timed, so the onsets match what plays.
-function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, env, settings }) {
+// are timed, so the onsets match what plays. `language` (language.js) goes to
+// the transcriber; null leaves it to guess.
+function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, language = null, env, settings }) {
   const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings });
   const { engine, voice } = narrator;
   const style = engine.styled ? styled : "";
@@ -175,7 +176,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   async function words(line, wav) {
     const file = path.join(audioDir, `${line.id}.words.json`);
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
-    const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce) });
+    const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce), language });
     fs.writeFileSync(file, JSON.stringify(out));
     return out;
   }

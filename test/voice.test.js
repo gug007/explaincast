@@ -194,7 +194,7 @@ function cloudVoice(t, heard) {
   const calls = [];
   global.fetch = async (url, init) => {
     const form = init.body instanceof FormData;
-    calls.push({ url, auth: init.headers.Authorization, body: typeof init.body === "string" ? JSON.parse(init.body) : null, ...(form && { prompt: init.body.get("prompt") }) });
+    calls.push({ url, auth: init.headers.Authorization, body: typeof init.body === "string" ? JSON.parse(init.body) : null, ...(form && { prompt: init.body.get("prompt"), language: init.body.get("language") }) });
     return url.endsWith("/speech") ? new Response(wav(new Float32Array(12000).fill(0.1))) : new Response(JSON.stringify({ words: heard }));
   };
   return { audioDir, calls };
@@ -230,4 +230,17 @@ test("a word said as pronounce asks, and written as written, is no reason to spe
   assert.deepStrictEqual(line.words, heard);
   assert.strictEqual(calls.length, 2, "spoken once");
   assert.strictEqual(calls[1].prompt, "Claude, lpm");
+});
+
+test("the transcriber is told the video's language", async (t) => {
+  const heard = [{ word: "Натисніть", start: 0, end: 0.4 }, { word: "Зберегти.", start: 0.4, end: 0.9 }];
+  const { audioDir, calls } = cloudVoice(t, heard);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, language: "uk" }).prepare([{ id: "a", text: "Натисніть Зберегти." }]);
+  assert.strictEqual(calls[1].language, "uk");
+});
+
+test("a video with no language sends the transcriber none, as before", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, [{ word: "Save.", start: 0, end: 0.3 }]);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Save." }]);
+  assert.strictEqual(calls[1].language, null);
 });

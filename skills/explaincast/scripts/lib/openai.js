@@ -80,13 +80,15 @@ async function speak(text, { voice, style, label }) {
 }
 
 // `names` (voice.js namesIn) are the line's names as written, which Whisper
-// then spells that way.
-async function transcribe(wav, { label, names }) {
+// then spells that way. `language` (language.js) spares Whisper guessing it
+// from a short clip, where Ukrainian is easily heard as Russian.
+async function transcribe(wav, { label, names, language }) {
   const form = new FormData();
   form.append("model", "whisper-1");
   form.append("response_format", "verbose_json");
   form.append("timestamp_granularities[]", "word");
   if (names) form.append("prompt", names);
+  if (language) form.append("language", language);
   form.append("file", new Blob([fs.readFileSync(wav)], { type: "audio/wav" }), path.basename(wav));
   const res = await post("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",

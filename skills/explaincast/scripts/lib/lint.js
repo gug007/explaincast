@@ -7,6 +7,7 @@ const { norm, findPhrase } = require("./words");
 const { audienceOf } = require("./audience");
 const { lookProblems } = require("./look");
 const { fixtureProblems } = require("./fixtures");
+const { isLanguage } = require("./language");
 
 const MAX_FRAME = { w: 1200, h: 680 };
 
@@ -83,6 +84,7 @@ function checkVideo(video, beats, { dir = null } = {}) {
   const errors = [];
   const warnings = [];
   if (!video.title) errors.push("video.json has no title");
+  if (video.language != null && !isLanguage(video.language)) errors.push(`video.json "language" is a two-letter code, such as "en", "ru" or "uk" (got ${JSON.stringify(video.language)})`);
   checkTarget(video.target, errors, dir);
   if (video.treatment !== undefined) checkTreatment(video, errors, warnings, dir);
   let audience;

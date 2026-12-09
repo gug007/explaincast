@@ -67,7 +67,7 @@ When a desktop app also has a web build or a demo mode, record that with `--url`
 
 Every audience, `client` included, uses explaincast's own look by default: a warm canvas, a serif and soft colour pools behind the cards, the thumbnail and the window. A client video needs no `look`; leave it out to keep the default. For a client's brand, set `look` (its colours, a font file and a logo for the closing card, see [reference/beats.md](reference/beats.md)) from what the user gives you, and never guess a brand's colours.
 
-A project can set defaults in `.explaincast.json` at its root: `target`, `for`, `brand`, `look`, `hide`, `pronounce`, `heard`, `voice`, `style`, `vertical`. The user's own `pronounce` and `heard` entries, in `settings.json` beside `voice`, go into every new video under the project's. When a video needs an entry for a name that will come up again, such as a product or a person, add it to `settings.json` as well.
+A project can set defaults in `.explaincast.json` at its root: `target`, `for`, `brand`, `look`, `hide`, `pronounce`, `heard`, `voice`, `style`, `language`, `vertical`. The user's own `pronounce` and `heard` entries, in `settings.json` beside `voice`, go into every new video under the project's. When a video needs an entry for a name that will come up again, such as a product or a person, add it to `settings.json` as well.
 
 ## Rules
 
