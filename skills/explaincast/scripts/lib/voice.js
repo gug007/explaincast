@@ -5,12 +5,19 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { alignWords, heardTable } = require("./words");
+const { norm, alignWords, gapRuns, heardTable } = require("./words");
 const { userSettings } = require("./settings");
 const { parseVoice, engineOfModel } = require("./narrators");
 const { findModel, isRetired, localDate } = require("./models");
 
 const SILENT_MS = 3000;
+
+// Where the last sentence of `text` starts among its words (norm()), or -1
+// for a text of one sentence.
+function lastSentenceAt(text) {
+  const sentences = text.trim().split(/(?<=[.!?…])\s+/);
+  return sentences.length > 1 ? norm(sentences.slice(0, -1).join(" ")).length : -1;
+}
 
 // Who spoke the clips already in `audioDir`, from their stamps.
 function spokenBy(audioDir) {
@@ -112,11 +119,21 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   // A voice can swallow a short closing sentence; a clip has to carry every
   // word (in particular the last ones). A word the transcript writes as
   // written rather than as "pronounce" has it said ("LPM" for "l p m") counts.
+  // So does a word heard as a few other words, a name the transcript spells
+  // its own way ("Loop" as "лоб"): speaking the line again would not change
+  // the spelling, only the bill, and the report's voice check notes it. So
+  // does a currency's name the transcript wrote as a sign ("$34"). But a last
+  // sentence heard only as other words was most likely swallowed, and Whisper
+  // made words up in its place ("Then close the window." as "Thank you.").
   function missingWords(line, words) {
-    const { all, times } = alignWords(spoken(line.text), words, table);
-    const missed = all.filter((_, i) => times[i] == null);
-    const tailLost = times.slice(-2).some((t) => t == null);
-    return missed.length > all.length * 0.15 || tailLost ? missed : [];
+    const text = spoken(line.text);
+    const aligned = alignWords(text, words, table);
+    const last = lastSentenceAt(text);
+    const ends = (r) => last > 0 && r.i <= last && r.end === aligned.all.length - 1;
+    const runs = gapRuns(aligned).filter((r) => r.kind === "skipped" || r.kind === "differs" || (r.kind === "spelling" && ends(r)));
+    const missed = runs.flatMap((r) => aligned.all.slice(r.i, r.end + 1));
+    const tailLost = runs.some((r) => r.end >= aligned.all.length - 2);
+    return missed.length > aligned.all.length * 0.15 || tailLost ? missed : [];
   }
   fs.mkdirSync(audioDir, { recursive: true });
   const head = tempo === 1 ? `${engine.model}/${voice}` : `${engine.model}/${voice}@${tempo}`;
