@@ -73,14 +73,20 @@ function readText(files) {
   return text;
 }
 
+// Text as a "hide" term is looked for in it: lowercase, with no accents (so
+// "ё" is "е") and every apostrophe one, since text recognition reads the ʼ
+// and ’ of "зʼявиться" as '.
+const fold = (t) => t.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[ʼʻ‘’`´]/g, "'");
+
 // What on-screen `text` must not show: the recorder's own details (`terms`,
 // from identity()), video.json "hide" terms, email addresses and error text.
 // `privacy` is the level a privacy hit gets; error text always fails.
 function screenHits(text, terms, hide = [], privacy = "FAIL") {
   const low = text.toLowerCase();
+  const folded = fold(text);
   const hits = [];
   for (const t of terms) if (t.re.test(low)) hits.push({ key: `id:${t.text}`, level: privacy, message: `your ${t.why} ("${t.text}") is on screen` });
-  for (const term of hide) if (low.includes(term.toLowerCase())) hits.push({ key: `hide:${term}`, level: privacy, message: `"${term}" (video.json hide) is on screen` });
+  for (const term of hide) if (folded.includes(fold(term))) hits.push({ key: `hide:${term}`, level: privacy, message: `"${term}" (video.json hide) is on screen` });
   // The domain ends in letters: "root@dev-server" read beside "Connecting..."
   // is an ssh target, not an address.
   for (const m of low.match(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/g) || []) {
