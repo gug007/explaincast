@@ -40,6 +40,7 @@ test("the take key ignores what only the render reads and follows what the recor
   assert.notStrictEqual(takeKey(dir, { ...v, for: "public" }, lines), key, "the audience sets the pace");
   assert.strictEqual(takeKey(dir, { ...v, narration: [{ ...v.narration[0], chapter: "Saving" }] }, lines), key, "a chapter is the render's");
   assert.strictEqual(takeKey(dir, { ...v, heard: { sav: "save" }, pronounce: { Click: "klick" } }, lines), key, "entries that move no word");
+  assert.strictEqual(takeKey(dir, { ...v, language: "en" }, lines), key, "a language reaches the take only through the transcript");
   assert.notStrictEqual(takeKey(dir, { ...v, heard: { safe: "save" } }, lines), key, "a heard entry that times a word moves the cues");
   assert.notStrictEqual(takeKey(dir, { ...v, pronounce: { Save: "safe" } }, lines), key, "so does a pronounce entry");
   assert.notStrictEqual(takeKey(dir, { ...v, narration: [{ ...v.narration[0], text: "Click Save now." }] }, lines), key);
