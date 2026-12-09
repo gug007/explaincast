@@ -25,13 +25,16 @@ const ordinalOf = (w) => ORDINAL_OF[w] || (w.endsWith("y") ? `${w.slice(0, -1)}i
 // "ninety-six percent" in the other are the same three words, and "всё" and
 // "все" (or "café" and "cafe") are the same word. Every dot between digits
 // splits them, so a version reads as its parts ("3.2.7": three two seven), and
-// "5th" reads "fifth". A word spelled from digits keeps them (`digits`), and
-// the words of one written number share an `id` (prefixed by `group`).
+// "5th" reads "fifth". A Russian or Ukrainian ending after a hyphen ("5-й",
+// "90-х", "1-ше") goes, leaving the number. A word spelled from digits keeps
+// them (`digits`), and the words of one written number share an `id`
+// (prefixed by `group`).
 // Each word of the text reduces on its own, so the words of a text are those
 // of its words in turn (captions.js counts on that).
 const tokens = (t, group = "") =>
   t
     .toLowerCase()
+    .replace(/(\d)[-‐‑–]\p{Script=Cyrillic}{1,4}(?![\p{L}\p{N}])/gu, "$1")
     .replace(/%/g, " percent")
     .replace(/(\d)\.(?=\d)/g, "$1 ")
     .normalize("NFD")
@@ -88,11 +91,15 @@ function setHeard(heard, pronounce) {
 const heardPhrase = (spoken, k, all, i, table) =>
   table.phrases.find(({ h, w }) => h.every((x, n) => spoken[k + n]?.n === x) && w.every((x, n) => all[i + n] === x));
 const SOUND_ALIKE = [["to", "too", "two"], ["for", "four"]];
+// "%" reads "percent" (tokens), which a Russian or Ukrainian line says, and
+// its transcript may write, in its own words.
+const PERCENT = ["percent", ..."процент процента процентов проценты процентам процентами процентах відсоток відсотка відсотки відсотків відсоткам відсотками відсотках".split(" ")];
+const ALIKE = [...SOUND_ALIKE, PERCENT];
 const heardAs = (heard, word, table) => !!table.as.get(heard)?.has(word);
 const same = (heard, word, table) =>
   heard === word ||
   heardAs(heard, word, table) ||
-  SOUND_ALIKE.some((set) => set.includes(heard) && set.includes(word)) ||
+  ALIKE.some((set) => set.includes(heard) && set.includes(word)) ||
   (heard.endsWith("s") && word.endsWith("s") && heard.length > 3 && heardAs(heard.slice(0, -1), word.slice(0, -1), table));
 
 // What a number word is worth, cardinal or ordinal ("eighth" is an 8).
@@ -104,15 +111,88 @@ NUMBER_WORDS.set("thousand", { type: "scale", v: 1000 });
 NUMBER_WORDS.set("million", { type: "scale", v: 1e6 });
 for (const [w, k] of [...NUMBER_WORDS]) if (k.type !== "zero") NUMBER_WORDS.set(ordinalOf(w), { ...k, ord: true });
 
+// Russian and Ukrainian number words in their cases, as tokens() reduces them
+// ("трёх" to "трех", "п'ять" to "пять"). A hundred has a word of its own
+// ("двести"), a whole "hundreds" rather than English's "two hundred".
+const CYRILLIC_CARDINALS = [
+  [0, "ноль нуль нуля нулю нолём нулём ноле нуле нулі"],
+  [1, "один одна одно одни одного одной одному одним одну одном одною одних одними одне одної одній"],
+  [2, "два две двух двум двумя дві двох двом двома"],
+  [3, "три трёх трём тремя трьох трьом трьома"],
+  [4, "четыре четырёх четырём четырьмя чотири чотирьох чотирьом чотирма"],
+  [5, "пять пяти пятью п'ять п'яти п'ятьох п'ятьом п'ятьма"],
+  [6, "шесть шести шестью шість шістьох шістьом шістьма"],
+  [7, "семь семи семью сім сімох сімом сімома сьома"],
+  [8, "восемь восьми восемью восьмью вісім вісьмох вісьмом вісьма вісьмома"],
+  [9, "девять девяти девятью дев'ять дев'яти дев'ятьох дев'ятьом дев'ятьма"],
+  [10, "десять десяти десятью десятьох десятьом десятьма"],
+  [40, "сорок сорока"],
+  [50, "пятьдесят пятидесяти пятьюдесятью п'ятдесят п'ятдесяти п'ятдесятьох п'ятдесятьма"],
+  [60, "шестьдесят шестидесяти шестьюдесятью шістдесят шістдесяти шістдесятьох шістдесятьма"],
+  [70, "семьдесят семидесяти семьюдесятью сімдесят сімдесяти сімдесятьох сімдесятьма"],
+  [80, "восемьдесят восьмидесяти восемьюдесятью восьмьюдесятью вісімдесят вісімдесяти вісімдесятьох вісімдесятьма"],
+  [90, "девяносто девяноста дев'яносто дев'яноста"],
+  [100, "сто ста"],
+  [200, "двести двухсот двумстам двумястами двухстах двісті двохсот двомстам двомастами двохстах"],
+  [300, "триста трёхсот трёмстам тремястами трёхстах трьохсот трьомстам трьомастами трьохстах"],
+  [400, "четыреста четырёхсот четырёмстам четырьмястами четырёхстах чотириста чотирьохсот чотирьомстам чотирмастами чотирьохстах"],
+  [500, "пятьсот пятисот пятистам пятьюстами пятистах п'ятсот п'ятистам п'ятьмастами"],
+  [600, "шестьсот шестисот шестистам шестьюстами шестистах шістсот шістьмастами"],
+  [700, "семьсот семисот семистам семьюстами семистах сімсот сімомастами"],
+  [800, "восемьсот восьмисот восьмистам восемьюстами восьмьюстами восьмистах вісімсот вісьмомастами"],
+  [900, "девятьсот девятисот девятистам девятьюстами девятистах дев'ятсот дев'ятисот дев'ятистам дев'ятьмастами дев'ятистах"],
+  [1000, "тысяча тысячи тысяч тысяче тысячу тысячей тысячью тысячам тысячами тысячах тисяча тисячі тисяч тисячу тисячею тисячам тисячами тисячах"],
+  [1e6, "миллион миллиона миллионов миллиону миллионом миллионе миллионы миллионам миллионами миллионах мільйон мільйона мільйонів мільйону мільйоном мільйоні мільйони мільйонам мільйонами мільйонах"],
+];
+// 11 to 19, 20 and 30 decline alike: a stem and its endings.
+const RU_TY = ["ь", "и", "ью"];
+const UK_TY = ["ь", "и", "ьох", "ьом", "ьма"];
+const RU_TEENS = ["одиннадцат", "двенадцат", "тринадцат", "четырнадцат", "пятнадцат", "шестнадцат", "семнадцат", "восемнадцат", "девятнадцат"];
+const UK_TEENS = ["одинадцят", "дванадцят", "тринадцят", "чотирнадцят", "п'ятнадцят", "шістнадцят", "сімнадцят", "вісімнадцят", "дев'ятнадцят"];
+for (const [i, stem] of RU_TEENS.entries()) CYRILLIC_CARDINALS.push([11 + i, RU_TY.map((e) => stem + e).join(" ")]);
+for (const [i, stem] of UK_TEENS.entries()) CYRILLIC_CARDINALS.push([11 + i, UK_TY.map((e) => stem + e).join(" ")]);
+for (const [v, ru, uk] of [[20, "двадцат", "двадцят"], [30, "тридцат", "тридцят"]]) CYRILLIC_CARDINALS.push([v, [...RU_TY.map((e) => ru + e), ...UK_TY.map((e) => uk + e)].join(" ")]);
+// Ordinals are adjectives: a stem and an adjective's endings, "третий" and
+// "третій" a soft one's. Ukrainian "друг-" keeps only the forms Russian
+// doesn't write for "other" or "friend" ("других", "другу").
+const RU_ORD = "ый ой ая ое ые ого ому ым ом ую ых ыми".split(" ");
+const UK_ORD = "ий а е ого ому им ій у ою і их ими ім".split(" ");
+const CYRILLIC_ORDINALS = [
+  [RU_ORD, "перв втор - четверт пят шест седьм восьм девят десят", 1],
+  [RU_ORD, RU_TEENS.join(" "), 11],
+  [UK_ORD, "перш - - четверт п'ят шост сьом восьм дев'ят десят", 1],
+  [UK_ORD, UK_TEENS.join(" "), 11],
+];
+const TENS_ORD = [[RU_ORD, "двадцат тридцат сороков пятидесят шестидесят семидесят восьмидесят девяност"], [UK_ORD, "двадцят тридцят сороков п'ятдесят шістдесят сімдесят вісімдесят дев'яност"]];
+const HUNDREDS_ORD = [[RU_ORD, "сот двухсот трехсот четырехсот пятисот шестисот семисот восьмисот девятисот"], [UK_ORD, "сот двохсот трьохсот чотирьохсот п'ятисот шестисот семисот восьмисот дев'ятисот"]];
+const cyrillicType = (v) => (v === 0 ? "zero" : v < 10 ? "unit" : v < 20 ? "teen" : v < 100 ? "tens" : v < 1000 ? "hundreds" : "scale");
+function addCyrillic(v, forms, ord = false) {
+  for (const f of forms) {
+    const [w] = norm(f);
+    if (w && !NUMBER_WORDS.has(w)) NUMBER_WORDS.set(w, { type: cyrillicType(v), v, ...(ord && { ord: true }) });
+  }
+}
+for (const [v, forms] of CYRILLIC_CARDINALS) addCyrillic(v, forms.split(" "));
+const ordinals = (endings, stems, value) => stems.split(" ").forEach((stem, i) => stem !== "-" && addCyrillic(value(i), endings.map((e) => stem + e), true));
+for (const [endings, stems, from] of CYRILLIC_ORDINALS) ordinals(endings, stems, (i) => from + i);
+for (const [endings, stems] of TENS_ORD) ordinals(endings, stems, (i) => (i + 2) * 10);
+for (const [endings, stems] of HUNDREDS_ORD) ordinals(endings, stems, (i) => (i + 1) * 100);
+addCyrillic(3, ["третий", "третья", "третье", "третьи", "третьего", "третьему", "третьим", "третьем", "третью", "третьей", "третьих", "третьими"], true);
+addCyrillic(3, ["третій", "третя", "третє", "третього", "третьому", "третім", "третю", "третьою", "треті", "третіх", "третіми"], true);
+addCyrillic(2, ["другий", "друге", "другій", "другою", "другі"], true);
+addCyrillic(1000, ["тысячный", "тысячная", "тысячное", "тысячного", "тысячном", "тисячний", "тисячна", "тисячне", "тисячного", "тисячному"], true);
+
 // Whether a number word carries on the number so far: "twenty" then "six",
 // "fifteen" then "hundred", but not "three" then "two" (a version's parts) or
-// "twenty" then "twenty" (a year said in pairs).
+// "twenty" then "twenty" (a year said in pairs). A whole hundred ("двести")
+// follows only a thousand or a million.
 function joins(cur, k) {
   if (cur.last === "a") return k?.type === "hundred" || k?.type === "scale";
   if (!k || cur.last === "ord" || cur.last === "zero" || k.type === "zero") return false;
-  if (k.type === "unit") return ["tens", "hundred", "scale"].includes(cur.last);
-  if (k.type === "teen" || k.type === "tens") return ["hundred", "scale"].includes(cur.last);
+  if (k.type === "unit") return ["tens", "hundred", "hundreds", "scale"].includes(cur.last);
+  if (k.type === "teen" || k.type === "tens") return ["hundred", "hundreds", "scale"].includes(cur.last);
   if (k.type === "hundred") return cur.group > 0 && cur.group < 100;
+  if (k.type === "hundreds") return cur.last === "scale";
   return cur.group > 0;
 }
 
@@ -161,6 +241,19 @@ function numbersIn(toks) {
   return found;
 }
 
+// Where a number starting at `k` and worth `value` ends, its thousands
+// written apart ("1,500" heard as "1" "500", or the "1 500" Russian and
+// Ukrainian write), or null.
+function groupsEnd(nums, k, value) {
+  let { digits, end } = nums.get(k);
+  for (let next = nums.get(end); digits && next?.digits?.length === 3; next = nums.get(end)) {
+    digits += next.digits;
+    end = next.end;
+    if (Number(digits) === value) return end;
+  }
+  return null;
+}
+
 // Where a spoken number starting at `k` and worth `value` ends, or null: the
 // same number however it is written ("1500", "fifteen hundred", "1,500"), a
 // cardinal for an ordinal ("Eighth," heard as "8"), or thousands the
@@ -168,14 +261,7 @@ function numbersIn(toks) {
 function numberEnd(value, nums, k) {
   const s = nums.get(k);
   if (!s) return null;
-  if (s.value === value) return s.end;
-  let { digits, end } = s;
-  for (let next = nums.get(end); digits && next?.digits?.length === 3; next = nums.get(end)) {
-    digits += next.digits;
-    end = next.end;
-    if (Number(digits) === value) return end;
-  }
-  return null;
+  return s.value === value ? s.end : groupsEnd(nums, k, value);
 }
 
 // The words of a transcript, each with its onset. Whisper keeps the "%" of a
@@ -218,6 +304,14 @@ function alignWords(text, words, table = HEARD) {
         match(num.start, num.end, k, end, (x) => spoken[Math.min(k + (x - num.start), end - 1)].ms);
         j = end;
         i = num.end - 1;
+        break;
+      }
+      const whole = num && said.get(k);
+      const upTo = whole && groupsEnd(written, num.start, whole.value);
+      if (upTo) {
+        match(num.start, upTo, k, whole.end, (x) => spoken[Math.min(k + (x - num.start), whole.end - 1)].ms);
+        j = whole.end;
+        i = upTo - 1;
         break;
       }
       const phrase = heardPhrase(spoken, k, all, i, table);
