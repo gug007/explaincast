@@ -387,12 +387,18 @@
   }
 
   // Registers the page's steps as window.go(name) and sets window.ready once laid out.
+  let running = 0;
   function steps(map) {
     root.go = (name) => {
       const step = map[name];
       if (typeof step !== "function") throw new Error(`stage: there is no step "${name}"`);
       const r = step();
-      if (r && typeof r.catch === "function") r.catch((e) => failures.push(`step "${name}" failed: ${e.message || e}`));
+      if (r && typeof r.then === "function") {
+        running++;
+        Promise.resolve(r)
+          .catch((e) => failures.push(`step "${name}" failed: ${e.message || e}`))
+          .finally(() => running--);
+      }
     };
     const start = () => {
       build();
@@ -406,5 +412,8 @@
     else start();
   }
 
-  root.stage = { steps, scene, show, hide, mark, state, headline, chapter, type, move, draw, count, sleep, open, close, tap, lint };
+  // Whether a step is still running, for a check's waits (make.js --check).
+  const busy = () => running > 0;
+
+  root.stage = { steps, scene, show, hide, mark, state, headline, chapter, type, move, draw, count, sleep, open, close, tap, lint, busy };
 })(typeof window !== "undefined" ? window : globalThis);

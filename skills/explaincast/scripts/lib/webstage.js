@@ -59,6 +59,15 @@ function controlAt({ x, y }) {
   return { name, w: r.width, h: r.height };
 }
 
+// In the page: whether something is still moving, a finite animation or
+// transition, or an idea page's step that has not finished.
+function busy() {
+  const moving = document.getAnimations().some((a) => a.playState === "running" && Number.isFinite(a.effect?.getTiming?.().iterations ?? 1));
+  return moving || !!window.stage?.busy?.();
+}
+
+const CHECK_ANIMATION_RATE = 8;
+
 class WebStage extends Stage {
   constructor(page, opts) {
     super(opts);
@@ -106,6 +115,25 @@ class WebStage extends Stage {
     await this.drawOverlay();
     await this.page.mouse.move(this.pointer.x, this.pointer.y);
     this.page.on("domcontentloaded", () => this.drawOverlay().catch((e) => this.log(`overlay: ${e.message}`)));
+    if (this.fast) await this.quicken();
+  }
+
+  // A check plays the page's animations and transitions faster, so waiting
+  // for the page to be still takes a fraction of the take's time.
+  async quicken() {
+    const cdp = await this.page.context().newCDPSession(this.page);
+    const apply = () => cdp.send("Animation.setPlaybackRate", { playbackRate: CHECK_ANIMATION_RATE }).catch(() => {});
+    await cdp.send("Animation.enable").catch(() => {});
+    await apply();
+    this.page.on("domcontentloaded", apply);
+  }
+
+  // A check's wait: until the page is still, at most `ms`, so the next step
+  // finds it as the take would.
+  async quiet(ms) {
+    const end = Date.now() + ms;
+    await sleep(Math.min(ms, 60));
+    while (Date.now() < end && (await this.page.evaluate(busy).catch(() => false))) await sleep(Math.min(50, end - Date.now()));
   }
 
   async nudge(n) {

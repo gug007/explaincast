@@ -1,6 +1,10 @@
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Under this an action still reads as landing on its word.
 const CUE_LATE_MS = 300;
+// A check's wait (Timing `fast`) lasts this long at most where the target
+// can't tell when it is still, and a step's own pause this long.
+const QUIET_MS = 250;
+const PAUSE_MS = 40;
 
 const ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
 const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
@@ -315,14 +319,27 @@ function findPhrase(all, want, from = 0) {
 
 // The narration clock a stage keeps: which line is playing, when it started,
 // and where in it a cue phrase is spoken.
+// The narration clock. In a check (`fast`, make.js --check) a wait lasts only
+// until the target is still, a step's pause or glide only a moment, and the
+// clock jumps the rest, so every word and step stays where the take has it.
+// Waiting on the target right after a jump is time the take would have spent
+// in that wait, so it comes back off the jump (`credit`), until a press or a
+// key starts something new (`spend`).
 class Timing {
   constructor(opts = {}) {
     this.log = opts.log || (() => {});
+    this.fast = !!opts.fast;
+    this.skew = 0;
+    this.bank = 0;
+  }
+
+  now() {
+    return Date.now() + this.skew;
   }
 
   beginLine(line) {
     this.line = line;
-    this.lineStart = Date.now();
+    this.lineStart = this.now();
   }
 
   // ms after the line starts at which `text` is spoken. Text words are aligned
@@ -341,7 +358,7 @@ class Timing {
   // finished video, so it is reported.
   async holdForCue(text, leadMs) {
     const at = this.cueMs(text) - leadMs;
-    const late = Date.now() - (this.lineStart + at);
+    const late = this.now() - (this.lineStart + at);
     if (late > CUE_LATE_MS) {
       const note = `"${text}" lands ${(late / 1000).toFixed(1)} s late: the steps before it ran past the word, so start them sooner or add words before it`;
       if (this.line.words?.length) this.warn("cue", note);
@@ -356,12 +373,47 @@ class Timing {
   }
 
   async hold(ms) {
-    await sleep(ms);
+    if (!this.fast) return sleep(ms);
+    if (!(ms > 0)) return;
+    const start = Date.now();
+    await this.quiet(ms);
+    this.jump(ms - (Date.now() - start));
+  }
+
+  // A step's own pause, such as the beat between a glide and its press.
+  async pause(ms) {
+    if (!this.fast) return sleep(ms);
+    const real = Math.min(ms, PAUSE_MS);
+    await sleep(real);
+    this.jump(ms - real);
+  }
+
+  jump(ms) {
+    if (!this.fast || !(ms > 0)) return;
+    this.skew += ms;
+    this.bank += ms;
   }
 
   async holdUntil(msFromLineStart) {
-    const rest = this.lineStart + msFromLineStart - Date.now();
-    if (rest > 0) await sleep(rest);
+    const rest = this.lineStart + msFromLineStart - this.now();
+    if (rest > 0) await this.hold(rest);
+  }
+
+  // A check's wait of up to `ms`, until the target is still; a target that
+  // can tell does better.
+  async quiet(ms) {
+    await sleep(Math.min(ms, QUIET_MS));
+  }
+
+  // `ms` spent waiting on the target, which a check takes off its last jumps.
+  credit(ms) {
+    const back = Math.min(ms, this.bank);
+    this.skew -= back;
+    this.bank -= back;
+  }
+
+  spend() {
+    this.bank = 0;
   }
 
   // How long a topic card stays up: through the line's narration by default,
@@ -370,7 +422,7 @@ class Timing {
   cardMs(opts = {}) {
     if (opts.ms) return opts.ms;
     const end = opts.until ? this.lineStart + this.cueMs(opts.until) : this.lineStart + this.line.ms + 400;
-    return Math.max(opts.until ? 1200 : 2800, end - Date.now());
+    return Math.max(opts.until ? 1200 : 2800, end - this.now());
   }
 
   // A zoom keyframe for the compositor: the picture eases to `scale` around
@@ -386,7 +438,7 @@ class Timing {
     const rect = target.rect && Object.fromEntries(Object.entries(target.rect).map(([k, v]) => [k, Math.round(v)]));
     const zoom = {
       id: `${lineId}#${n}`,
-      startMs: Date.now() - this.t0,
+      startMs: this.now() - this.t0,
       ms,
       scale: Math.min(3, Math.max(1, scale)),
       cx: Math.round(cx),

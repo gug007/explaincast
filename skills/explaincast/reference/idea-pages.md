@@ -73,7 +73,7 @@ Icons (Lucide): bell, bot, calendar, chart-line, clock, cloud, cpu, credit-card,
 
 | Call | Notes |
 | --- | --- |
-| `stage.steps({ name: fn })` | Registers `window.go(name)` and sets `window.ready` once the page is laid out. A step may be async: it keeps running, and the beat does not wait for it |
+| `stage.steps({ name: fn })` | Registers `window.go(name)` and sets `window.ready` once the page is laid out. A step may be async: it keeps running, and the beat does not wait for it. The check a take starts with waits until the steps are done and the page is still, so an async step should await what it starts |
 | `stage.headline(text)` | Crossfades to a new headline |
 | `stage.chapter(i)` | Lights chapter `i` (from 0) and sets the eyebrow |
 | `stage.scene(id)` | Shows that scene and takes the others away. It resolves once the scene is in, so `await` it before acting in it |

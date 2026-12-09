@@ -9,6 +9,8 @@ const FLAGS = {
   "mux-only": "render the last take again without recording, whatever has changed since",
   respeak: "voice every line again, even where its text is unchanged",
   fresh: "record a new take even where the current take or the last dry run would do as it is",
+  check: "walk the beats in seconds, recording nothing: what would fail or land late",
+  "no-check": "record without the check every web recording starts with",
 };
 
 const usage = (script) => `usage: ${script} <video folder or slug> [flags]\n${Object.entries(FLAGS).map(([k, v]) => `  --${k.padEnd(11)} ${v}`).join("\n")}`;

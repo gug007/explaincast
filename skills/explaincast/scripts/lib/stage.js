@@ -47,13 +47,13 @@ class Stage extends Timing {
   notePointer(x, y, ms) {
     if (!this.t0 || !this.box || !this.origin) return;
     const p = this.outPoint({ x, y });
-    this.moves.push({ startMs: Date.now() - this.t0, ms: Math.round(ms), x: Math.round(p.x), y: Math.round(p.y) });
+    this.moves.push({ startMs: this.now() - this.t0, ms: Math.round(ms), x: Math.round(p.x), y: Math.round(p.y) });
   }
 
   // Something the take got through but a reviewer should know about; saved
   // with the timeline and listed in the checks.
   warn(kind, message) {
-    this.warnings.push({ kind, line: this.line?.id || null, atMs: this.t0 ? Date.now() - this.t0 : 0, message });
+    this.warnings.push({ kind, line: this.line?.id || null, atMs: this.t0 ? this.now() - this.t0 : 0, message });
     this.log(`warning: ${message}`);
   }
 
@@ -69,28 +69,38 @@ class Stage extends Timing {
   }
 
   async waitFor(sel, timeout = 8000) {
-    const until = Date.now() + timeout;
-    for (;;) {
+    const start = Date.now();
+    const until = start + timeout;
+    for (let polled = false; ; polled = true) {
       const r = await this.locate(sel);
-      if (r) return r;
+      if (r) {
+        if (polled) this.credit(Date.now() - start);
+        return r;
+      }
       if (Date.now() >= until) throw new Error(`waitFor: ${label(sel)} never became visible`);
       await sleep(this.pollMs);
     }
   }
 
   async waitGone(sel, timeout = 15000) {
-    const until = Date.now() + timeout;
+    const start = Date.now();
+    const until = start + timeout;
     while (await this.locate(sel)) {
       if (Date.now() >= until) throw new Error(`${label(sel)} is still on screen after ${timeout / 1000} s`);
       await sleep(this.pollMs);
     }
+    this.credit(Date.now() - start);
   }
 
   async until(done, { timeout = 120000, label: name = "wait" } = {}) {
-    const end = Date.now() + timeout;
+    const start = Date.now();
+    const end = start + timeout;
     while (Date.now() < end) {
-      if (await done()) return true;
-      await this.hold(250);
+      if (await done()) {
+        this.credit(Date.now() - start);
+        return true;
+      }
+      await sleep(250);
     }
     this.warn("wait", `${name} did not finish within ${Math.round(timeout / 1000)} s`);
     return false;
@@ -146,9 +156,17 @@ class Stage extends Timing {
     const p = await this.point(sel, opts.at);
     const ms = opts.ms ?? 750;
     if (opts.cue) await this.holdForCue(opts.cue, ms + (opts.pause ?? 0));
-    await this.glide(p.x, p.y, ms);
-    if (opts.after) await sleep(opts.after);
+    await this.glideFor(p.x, p.y, ms);
+    if (opts.after) await this.pause(opts.after);
     return p;
+  }
+
+  // A glide of `ms`; a check's takes a moment and counts it whole.
+  async glideFor(x, y, ms) {
+    if (!this.fast) return this.glide(x, y, ms);
+    const start = Date.now();
+    await this.glide(x, y, Math.min(ms, 60));
+    this.jump(ms - (Date.now() - start));
   }
 
   // `verify` (a selector that must show up, or an async check) makes the click
@@ -158,24 +176,30 @@ class Stage extends Timing {
   async click(sel, opts = {}) {
     const pause = opts.pause ?? 160;
     let p = await this.moveTo(sel, { ...opts, pause });
-    await sleep(pause);
+    await this.pause(pause);
     p = await this.settledPoint(sel, opts.at, p);
+    this.spend();
     await this.pressAt(p);
     this.log(`click ${label(sel)}`);
-    await sleep(opts.settle ?? 350);
+    await this.pause(opts.settle ?? 350);
     if (!opts.verify) return p;
     const done = typeof opts.verify === "function" ? opts.verify : async () => !!(await this.locate(opts.verify));
     const what = typeof opts.verify === "function" ? "its check" : label(opts.verify);
+    let waited = Date.now();
+    const passed = () => {
+      this.credit(Date.now() - waited);
+      return p;
+    };
     for (let presses = 1; ; presses++) {
       const end = Date.now() + (opts.verifyMs ?? 1500);
       while (Date.now() < end) {
-        if (await done()) return p;
+        if (await done()) return passed();
         await sleep(100);
       }
       if (!(await this.locate(sel))) {
         const late = Date.now() + 6000;
         while (Date.now() < late) {
-          if (await done()) return p;
+          if (await done()) return passed();
           await sleep(150);
         }
         throw new Error(`click on ${label(sel)}: the target went away but ${what} never showed up`);
@@ -183,7 +207,9 @@ class Stage extends Timing {
       if (presses === 3) throw new Error(`click on ${label(sel)} did not take effect after 3 presses (${what} never passed)`);
       this.warn("click", `click on ${label(sel)} did not take, pressing again`);
       p = await this.settledPoint(sel, opts.at, p);
+      this.spend();
       await this.pressAt(p);
+      waited = Date.now();
     }
   }
 
@@ -195,8 +221,8 @@ class Stage extends Timing {
     const now = { x: r.x + r.w * at[0], y: r.y + r.h * at[1] };
     if (Math.hypot(now.x - p.x, now.y - p.y) <= 3) return p;
     this.log(`${label(sel)} moved while the pointer travelled; following it`);
-    await this.glide(now.x, now.y, 150);
-    await sleep(170);
+    await this.glideFor(now.x, now.y, 150);
+    await this.pause(170);
     return now;
   }
 
@@ -207,17 +233,19 @@ class Stage extends Timing {
   async drag(from, to, opts = {}) {
     const pause = opts.pause ?? 160;
     let p = await this.moveTo(from, { ...opts, pause });
-    await sleep(pause);
+    await this.pause(pause);
     p = await this.settledPoint(from, opts.at, p);
+    this.spend();
     await this.pressDown(p);
-    // Many drag libraries wait for a short hold before they lift an item.
+    // Many drag libraries wait for a short hold before they lift an item;
+    // a check's drag keeps its real pace, for the page to see it.
     await sleep(opts.hold ?? 220);
     const end = await this.point(to, opts.dropAt);
     await this.dragGlide(end.x, end.y, opts.dragMs ?? 900);
     await sleep(160);
     await this.release(end);
     this.log(`drag ${label(from)} -> ${label(to)}`);
-    await sleep(opts.settle ?? 350);
+    await this.pause(opts.settle ?? 350);
     return end;
   }
 
@@ -239,29 +267,31 @@ class Stage extends Timing {
 
   async notePress(combo, { cue, badge = true } = {}) {
     if (cue) await this.holdForCue(cue, 0);
-    if (badge && this.t0) this.presses.push({ startMs: Date.now() - this.t0, caps: keyCaps(combo) });
+    this.spend();
+    if (badge && this.t0) this.presses.push({ startMs: this.now() - this.t0, caps: keyCaps(combo) });
     this.log(`keys ${combo}`);
   }
 
   // `words: true` types a word per burst, for long text.
   async type(text, opts = {}) {
     const parts = opts.words ? text.match(/\S+\s*|\s+/g) || [] : text;
+    this.spend();
     for (const part of parts) {
       await this.typeText(part);
-      await sleep(part === " " ? 40 : 55 + Math.random() * 45);
+      await this.pause(part === " " ? 40 : 55 + Math.random() * 45);
     }
-    if (opts.after) await sleep(opts.after);
+    if (opts.after) await this.pause(opts.after);
   }
 
   // Recorded for compose.js; the beat waits the card's length so the narration
   // and the next action stay in step.
   async card(title, opts = {}) {
     const ms = this.cardMs(opts);
-    this.cards.push({ title, startMs: Date.now() - this.t0, ms, hold: !!opts.hold, first: this.covered });
+    this.cards.push({ title, startMs: this.now() - this.t0, ms, hold: !!opts.hold, first: this.covered });
     this.log(`card "${title}" ${ms}ms${opts.hold ? " held" : ""}`);
     this.covered = true;
     await this.hideCursor();
-    await sleep(ms);
+    await this.hold(ms);
     if (!opts.hold) {
       this.covered = false;
       await this.showCursor();

@@ -4,7 +4,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const { parseCli, videoDir } = require("./cli");
 const { OUT, ZOOM, frameFor } = require("./layout");
 const { recordTake, renderTimelineCards, GAP_MS, LEAD_MS, TAIL_MS } = require("./record");
@@ -51,6 +51,7 @@ const audience = audienceOf(video);
 setHeard(video.heard, video.pronounce);
 const dry = !!o["no-audio"];
 const muxOnly = !!o["mux-only"];
+const checkOnly = !!o.check;
 const audioDir = path.join(DIR, "audio");
 const wantsMusic = video.music ?? audience.music;
 const music = wantsMusic === false ? null : typeof wantsMusic === "string" ? path.resolve(DIR, wantsMusic) : DEFAULT_BED;
@@ -92,9 +93,54 @@ function useCurrentTake(key) {
   return true;
 }
 
+// --check: the beats without recording or the narration's waits (record.js
+// `check`). Exits 0 when it found nothing, 1 when a beat failed, 3 on warnings.
+async function check(lines) {
+  const beats = require(path.join(DIR, "beats.js"));
+  const shot = path.join(DIR, "check-error.jpg");
+  fs.rmSync(shot, { force: true });
+  const started = Date.now();
+  let t;
+  try {
+    t = await recordTake({ video, dir: DIR, lines, beats, errorShot: shot, pace: audience.pace, check: true });
+  } catch (e) {
+    const where = e.partial?.failedLine ? ` in "${e.partial.failedLine}"` : "";
+    console.log(`check: failed${where} after ${((Date.now() - started) / 1000).toFixed(1)} s: ${e.message}`);
+    if (fs.existsSync(shot)) console.log(`check: the screen when it failed -> ${shot}`);
+    return 1;
+  }
+  const warnings = t.warnings || [];
+  for (const w of warnings) console.log(`  warning (${w.kind}${w.line ? `, line ${w.line}` : ""}): ${w.message}`);
+  const unvoiced = lines.filter((l) => !l.silent && !l.wav).length;
+  const found = warnings.length ? `${warnings.length} warning(s) to fix` : "nothing to fix";
+  console.log(`check: ${found}, in ${((Date.now() - started) / 1000).toFixed(1)} s for a ${(t.totalMs / 1000).toFixed(1)} s take${unvoiced ? `; ${unvoiced} line(s) not voiced yet use estimated lengths, so their cues are not checked` : ""}`);
+  return warnings.length ? 3 : 0;
+}
+
+// A web recording starts with the check, in a process of its own so the
+// take's beats.js starts fresh. A failure stops it before recording, and so
+// does a warning before a dry run, which would not be kept with one. A window
+// take checks only when asked (--check), since a check drives the real pointer
+// too.
+async function checkFirst() {
+  const child = spawn(process.execPath, [__filename, DIR, "--check"], { stdio: ["ignore", "pipe", "inherit"] });
+  let rest = "";
+  child.stdout.on("data", (d) => {
+    const lines = (rest + d).split("\n");
+    rest = lines.pop();
+    for (const l of lines) if (!/^audio \S+: [\d.]+s \(already spoken\)$/.test(l)) console.log(l);
+  });
+  const status = await new Promise((r) => child.on("close", (code, signal) => r(code ?? signal)));
+  if (rest) console.log(rest);
+  if (status === 0) return;
+  if (status === 3 && !dry) return console.log("check: recording anyway, since a take with warnings still renders; fix them for a clean one");
+  throw new Error(`stopped before ${dry ? "the dry run" : "recording"}: fix what the check found and run it again (--no-check ${dry ? "runs it" : "records"} anyway)`);
+}
+
 async function record(lines) {
   const key = takeKey(DIR, video, lines);
   if (!dry && !o.fresh && (useCurrentTake(key) || useDryRun(key))) return;
+  if (!o["no-check"] && video.target.type === "web") await checkFirst();
   const beats = require(path.join(DIR, "beats.js"));
   const framesDir = path.join(DIR, "frames");
   fs.rmSync(framesDir, { recursive: true, force: true });
@@ -353,13 +399,18 @@ function voiceNote() {
 
 (async () => {
   exitOnSignals();
+  if (checkOnly && (o["speak-only"] || muxOnly || o["no-check"])) throw new Error("--check records nothing, so it goes without --speak-only, --mux-only and --no-check");
   if (o["speak-only"] && video.narration.some((l) => /\bTODO\b/.test(l.text || ""))) throw new Error("the narration still has TODO placeholders; a clip would speak them");
   if (!muxOnly && !o["speak-only"]) {
     const lint = lintDir(DIR);
     for (const w of lint.warnings) console.log(`lint: ${w}`);
     if (lint.errors.length) throw new Error(`the video has mistakes to fix before a take:\n  ${lint.errors.join("\n  ")}`);
   }
-  const lines = await voice.prepare(video.narration, { dry, cachedOnly: muxOnly }).finally(() => voice.release());
+  const lines = await voice.prepare(video.narration, { dry: dry || checkOnly, cachedOnly: muxOnly }).finally(() => voice.release());
+  if (checkOnly) {
+    process.exitCode = await check(lines);
+    return runTeardown();
+  }
   if (o["speak-only"]) {
     const { gapMs = GAP_MS, leadMs = LEAD_MS, tailMs = TAIL_MS } = audience.pace;
     const ms = lines.reduce((sum, l) => sum + l.ms + gapMs, leadMs + tailMs);

@@ -94,7 +94,7 @@ In Claude Code:
 
 In Codex, type `$explaincast How checkout works`. In other agents, ask for it by name: "Use explaincast to make a video of how checkout works."
 
-Say what to explain. The agent picks how to record it, writes the script, proves every click in a free dry run, records the take and reviews it. Each video gets a folder in `~/Movies/explaincast/` (set `EXPLAINCAST_DIR` to move it), holding the MP4, its `.srt` and `.vtt` captions and a `transcript.txt` of the script. Captions are not burned in, except in the vertical cut.
+Say what to explain. The agent picks how to record it, writes the script while the narration is voiced, checks every step in seconds, proves every click in a free dry run, records the take and reviews it. Each video gets a folder in `~/Movies/explaincast/` (set `EXPLAINCAST_DIR` to move it), holding the MP4, its `.srt` and `.vtt` captions and a `transcript.txt` of the script. Captions are not burned in, except in the vertical cut.
 
 To change something, ask the agent. It records again and voices only the lines you changed.
 

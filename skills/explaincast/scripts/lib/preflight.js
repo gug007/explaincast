@@ -27,7 +27,7 @@ const dir = cli.video ? videoDir(cli.video, ROOT) : null;
 const videoFile = dir && path.join(dir, "video.json");
 const video = videoFile && fs.existsSync(videoFile) ? JSON.parse(fs.readFileSync(videoFile, "utf8")) : {};
 const muxOnly = !!o["mux-only"];
-const audio = !o["no-audio"];
+const audio = !o["no-audio"] && !o.check;
 const windowTake = !muxOnly && video.target?.type === "window";
 
 const done = [];

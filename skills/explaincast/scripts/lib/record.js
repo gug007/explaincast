@@ -23,7 +23,7 @@ async function runBeats(stage, lines, beats, t0, { gapMs = GAP_MS, tailMs = TAIL
     if (!beat) throw new Error(`no beat for narration line "${line.id}"`);
     check();
     progress.current = line.id;
-    const startMs = Date.now() - t0;
+    const startMs = stage.now() - t0;
     console.log(`beat ${line.id} @ ${(startMs / 1000).toFixed(2)}s`);
     stage.beginLine(line);
     await beat(stage, line);
@@ -32,7 +32,7 @@ async function runBeats(stage, lines, beats, t0, { gapMs = GAP_MS, tailMs = TAIL
     await stage.holdUntil(line.ms - SETTLE_MS);
     await stage.endLine();
     await stage.frame(line.id);
-    const rest = startMs + line.ms + gapMs - (Date.now() - t0);
+    const rest = startMs + line.ms + gapMs - (stage.now() - t0);
     if (rest < -1500) console.log(`  dead air after ${line.id}: ${(-rest / 1000).toFixed(1)} s past its line`);
     if (rest > 0) await stage.hold(rest);
     timeline.push({ id: line.id, startMs, ms: line.ms });
@@ -54,14 +54,28 @@ async function waitForFrames(rec, nudge) {
   if (!rec.started) throw new Error("the recording never received a first frame");
 }
 
+// Stands in for the Recorder in a check, which records nothing: the capture
+// still runs, for the screen a failure leaves and a window's text lookups.
+const noRecorder = (capture) => ({
+  get started() {
+    return capture.frames > 0;
+  },
+  startWall: 0,
+  failed: null,
+  frame() {},
+  stop() {},
+});
+
 // Everything the take sets up is undone however it ends (teardown.js); a failed
 // take throws with `partial` (the lines it got through) and leaves the screen
-// at that moment in `errorShot`.
-async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot, pace = {} }) {
+// at that moment in `errorShot`. `check` walks the beats without recording
+// and without the narration's waits (Timing `fast`): what would fail or land
+// late shows in a fraction of the take's length, and its times are the take's.
+async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot, pace = {}, check = false }) {
   const { gapMs = GAP_MS, leadMs = LEAD_MS, tailMs = TAIL_MS } = pace;
   const frame = frameFor(video);
   let t0 = Date.now();
-  const log = (m) => console.log(`  ${((Date.now() - t0) / 1000).toFixed(2)}s ${m}`);
+  const log = (m) => console.log(`  ${(((stage ? stage.now() : Date.now()) - t0) / 1000).toFixed(2)}s ${m}`);
   const undo = [];
   const later = (fn) => {
     const off = onTeardown(fn);
@@ -79,30 +93,33 @@ async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot,
     later(() => target.close());
     if (beats.setup) await beats.setup({ ...target.hooks, video, dir, log });
     await target.ready();
-    rec = new Recorder(raw, { first: !!target.startsOnFirstFrame });
-    later(() => rec.stop(Date.now() - t0));
-    capture = await target.capture((f) => rec.frame(f));
+    if (!check) {
+      rec = new Recorder(raw, { first: !!target.startsOnFirstFrame });
+      later(() => rec.stop(Date.now() - t0));
+    }
+    capture = await target.capture((f) => rec?.frame(f));
     later(() => capture.stop());
-    stage = target.stage({ capture, framesDir, log, dir, out: OUT, box: frameBox(OUT, frame, ZOOM) });
+    rec ||= noRecorder(capture);
+    stage = target.stage({ capture, framesDir: check ? null : framesDir, log, dir, out: OUT, box: frameBox(OUT, frame, ZOOM), fast: check });
     later(() => stage.finish());
     await stage.install();
     await stage.cover();
     await waitForFrames(rec, (n) => stage.nudge(n));
     await stage.frame("stage");
-    t0 = rec.startWall;
+    t0 = check ? Date.now() : rec.startWall;
     stage.t0 = t0;
-    const check = () => {
+    const failed = () => {
       if (!stopping && capture.failed) throw new Error(capture.failed);
       if (rec.failed) throw new Error(`the recording stopped mid-take: ${rec.failed}`);
     };
     await stage.hold(leadMs);
-    const timeline = await runBeats(stage, lines, beats, t0, { gapMs, tailMs, progress, check });
-    const totalMs = Date.now() - t0;
+    const timeline = await runBeats(stage, lines, beats, t0, { gapMs, tailMs, progress, check: failed });
+    const totalMs = stage.now() - t0;
     await stage.settle();
     stopping = true;
     await capture.stop();
     await rec.stop(totalMs);
-    return { totalMs, lines: timeline, cards: stage.cards, zooms: stage.zooms, keys: stage.presses, moves: stage.moves, target: video.target.type, ...(stage.warnings.length && { warnings: stage.warnings }) };
+    return { totalMs, lines: timeline, cards: stage.cards, zooms: stage.zooms, keys: stage.presses, moves: stage.moves, target: video.target.type, ...(stage.warnings.length && { warnings: stage.warnings }), ...(check && { check: { realMs: Date.now() - t0 } }) };
   } catch (e) {
     stopping = true;
     if (capture?.latest) {
@@ -111,7 +128,7 @@ async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot,
     }
     e.partial = {
       failedLine: progress.current || null,
-      elapsedMs: rec?.started ? Date.now() - t0 : 0,
+      elapsedMs: rec?.started ? (stage ? stage.now() : Date.now()) - t0 : 0,
       lines: progress.lines || [],
       cards: stage?.cards || [],
       zooms: stage?.zooms || [],
