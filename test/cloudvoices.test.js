@@ -236,3 +236,36 @@ test("a changed line in a video spoken by a model that has stopped working asks 
   assert.strictEqual(calls.length, 2, "the clip already spoken is kept");
   await assert.rejects(later.prepare([{ id: "a", text: "Save it later." }]), /gpt-4o-mini-tts, which stopped working on 2027-01-06[\s\S]*--respeak/);
 });
+
+test("a hide term stops each of the four cloud voices before anything is sent, and says where it would go", async (t) => {
+  withEnv(t, { OPENAI_API_KEY: "sk-test", GEMINI_API_KEY: "gm-test", GOOGLE_CLOUD_API_KEY: "gc-test" });
+  const { audioDir, calls } = stubCloud(t, HEARD, () => new Response(CLIP));
+  const sockets = [];
+  const realSocket = global.WebSocket;
+  global.WebSocket = class {
+    constructor(url) {
+      sockets.push(url);
+      throw new Error("no socket in this test");
+    }
+  };
+  t.after(() => (global.WebSocket = realSocket));
+  const kinds = {
+    openai: "OpenAI",
+    "openai:gpt-realtime-2.1/cedar": "OpenAI",
+    "google:gemini-3.8-flash-tts/Kore": "Gemini and OpenAI",
+    "google:google-neural2/en-GB-Neural2-B": "Google Cloud and OpenAI",
+  };
+  for (const [setting, to] of Object.entries(kinds)) {
+    const voice = makeVoice({ audioDir, voice: setting, style: "plain", env: {}, today: BEFORE, hide: ["Acme"] });
+    await assert.rejects(voice.prepare([{ id: "a", text: "Open Acme now." }]), new RegExp(`^Error: nothing was sent to ${to}: [\\s\\S]*line "a": "Acme"`), setting);
+  }
+  assert.deepStrictEqual({ requests: calls.length, sockets: sockets.length }, { requests: 0, sockets: 0 });
+});
+
+test("the local voice sends nothing, so a hide term in a line doesn't stop it", async (t) => {
+  const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-cloud-"));
+  t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
+  const voice = makeVoice({ audioDir, voice: "local", style: "plain", env: {}, today: BEFORE, hide: ["Acme"] });
+  const [line] = await voice.prepare([{ id: "a", text: "Open Acme now." }], { dry: true });
+  assert.ok(line.ms > 0);
+});
