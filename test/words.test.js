@@ -210,6 +210,21 @@ test("a number word the transcript splits at its apostrophe still reads as the n
   assert.deepStrictEqual(untimed("Потім 5 днів, з першого.", heard("Потім п ять днів з першого")), []);
 });
 
+test("a sum with its currency sign reads as the voice says it", () => {
+  // Whisper writes "34 dollars" said as "$34": the word had no match, so a line ending on it was spoken again.
+  assert.deepStrictEqual(norm("$34."), ["thirty", "four", "dollars"]);
+  assert.deepStrictEqual(untimed("You are owed 34 dollars.", heard("You are owed $34.")), []);
+  assert.deepStrictEqual(untimed("It costs $1,500 a year.", heard("It costs 1,500 dollars a year")), []);
+  assert.deepStrictEqual(untimed("A $1 fee.", heard("A one dollar fee")), []);
+  assert.deepStrictEqual(untimed("Pay €20 now.", heard("Pay 20 euros now")), []);
+  assert.deepStrictEqual(untimed("Вам должны 34 доллара.", heard("Вам должны $34.")), []);
+  assert.deepStrictEqual(untimed("Вам винні 34 долари.", heard("Вам винні $34.")), []);
+  // Apple's dictation puts the sign after the sum, and shortens the word.
+  assert.deepStrictEqual(untimed("Вам винні 34 долари.", heard("Вам винні 34$")), []);
+  assert.deepStrictEqual(untimed("Больше 10 000 рублей.", heard("Больше 10 000 руб.")), []);
+  assert.deepStrictEqual(untimed("Ціна 99 гривень.", heard("Ціна 99 ₴")), []);
+});
+
 test("digits with a scale word after them are one number", () => {
   assert.deepStrictEqual(untimed("Якщо сума більша за 10 000 гривень.", heard("Якщо сума більша за 10 тисяч гривень")), []);
   assert.deepStrictEqual(untimed("Больше 10 тысяч рублей.", heard("Больше 10000 рублей")), []);

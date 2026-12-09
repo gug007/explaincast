@@ -340,3 +340,10 @@ test("a long run heard as other words has the line spoken again", async (t) => {
   await assert.rejects(makeVoice({ audioDir: differs.audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Open the settings page and pick your plan today." }]), /rephrase the line/);
   assert.strictEqual(differs.calls.length, 6);
 });
+
+test("a line ending on a sum the transcript writes with its sign is spoken once", async (t) => {
+  const heard = ["You", "are", "owed", "$34."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const { audioDir, calls } = cloudVoice(t, heard);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "You are owed 34 dollars." }]);
+  assert.strictEqual(calls.length, 2, "spoken once");
+});

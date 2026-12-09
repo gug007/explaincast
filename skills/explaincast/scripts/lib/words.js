@@ -28,15 +28,22 @@ const ordinalOf = (w) => ORDINAL_OF[w] || (w.endsWith("y") ? `${w.slice(0, -1)}i
 // "5th" reads "fifth". A Russian or Ukrainian ending after a hyphen ("5-й",
 // "90-х", "1-ше") goes, leaving the number. Every apostrophe goes, the ʼ
 // Ukrainian writes too (a letter to Unicode), so "зʼявиться" is "з'явиться".
-// A word spelled from digits keeps them (`digits`), and the words of one
+// A sum with its sign reads as the voice says it: "$34" is "34 dollars" ("€"
+// euros, "£" pounds, "₽" rubles, "₴" hryvnias), since the transcript writes
+// "34 dollars" said as "$34", or as "34$" or "34 $" (the sign after the sum,
+// as Russian and Ukrainian put it). A word spelled from digits keeps them (`digits`), and the words of one
 // written number share an `id` (prefixed by `group`).
 // Each word of the text reduces on its own, so the words of a text are those
 // of its words in turn (captions.js counts on that).
+const CURRENCY = { $: "dollars", "€": "euros", "£": "pounds", "₽": "rubles", "₴": "hryvnias" };
 const tokens = (t, group = "") =>
   t
     .toLowerCase()
     .replace(/(\d)[-‐‑–]\p{Script=Cyrillic}{1,4}(?![\p{L}\p{N}])/gu, "$1")
     .replace(/[ʼʻ]/g, "")
+    .replace(/([$€£₽₴])\s?(\d[\d,]*(?:\.\d+)?)/g, (_, sign, sum) => `${sum} ${CURRENCY[sign]}`)
+    .replace(/(\d)\s?([$€£₽₴])/g, (_, digit, sign) => `${digit} ${CURRENCY[sign]}`)
+    .replace(/[$€£₽₴]/g, (sign) => ` ${CURRENCY[sign]} `)
     .replace(/%/g, " percent")
     .replace(/(\d)\.(?=\d)/g, "$1 ")
     .normalize("NFD")
@@ -96,7 +103,17 @@ const SOUND_ALIKE = [["to", "too", "two"], ["for", "four"]];
 // "%" reads "percent" (tokens), which a Russian or Ukrainian line says, and
 // its transcript may write, in its own words.
 const PERCENT = ["percent", ..."процент процента процентов проценты процентам процентами процентах відсоток відсотка відсотки відсотків відсоткам відсотками відсотках".split(" ")];
-const ALIKE = [...SOUND_ALIKE, PERCENT];
+// A currency's word, one or many, in English, Russian or Ukrainian, and the
+// short forms a transcript writes ("руб.", "грн"): "$34" reads "34 dollars"
+// (tokens), and a line may say "34 доллара" or "$1" "one dollar".
+const CURRENCIES = [
+  ["dollar", "dollars", ..."доллар доллара долларов доллары долларам долларами долларах долар долара доларів долари доларам доларами доларах".split(" ")],
+  ["euro", "euros", "евро", "євро"],
+  ["pound", "pounds", ..."фунт фунта фунтов фунты фунтам фунтами фунтах фунти фунтів".split(" ")],
+  ["ruble", "rubles", ..."рубль рубля рублей рубли рублям рублями рублях руб".split(" ")],
+  ["hryvnia", "hryvnias", ..."гривна гривны гривен гривне гривну гривной гривня гривні гривень гривню гривнею гривням гривнями гривнях грн".split(" ")],
+];
+const ALIKE = [...SOUND_ALIKE, PERCENT, ...CURRENCIES].map((set) => set.map((w) => w.normalize("NFD").replace(/\p{M}/gu, "")));
 const heardAs = (heard, word, table) => !!table.as.get(heard)?.has(word);
 const same = (heard, word, table) =>
   heard === word ||
