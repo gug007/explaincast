@@ -174,6 +174,8 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     }
     fs.rmSync(path.join(audioDir, `${line.id}.words.json`), { force: true });
     const clip = await engine.speak(spoken(line.text), { voice, style, label: `tts ${line.id}` });
+    sent.speech++;
+    sent.characters += spoken(line.text).length;
     if (tempo === 1) {
       fs.writeFileSync(wav, clip);
     } else {
@@ -190,6 +192,8 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     const file = path.join(audioDir, `${line.id}.words.json`);
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
     const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce), language });
+    sent.transcriptions++;
+    if (engine.sendsTo) sent.seconds += durationMs(wav) / 1000;
     fs.writeFileSync(file, JSON.stringify(out));
     return out;
   }
@@ -271,7 +275,18 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
       const ms = durationMs(wav);
       console.log(`audio ${line.id}: ${(ms / 1000).toFixed(2)}s${cached ? " (already spoken)" : ""}`);
       return { ...line, wav, ms, words: w };
-    });
+    }).finally(() => engine.sendsTo && logSent(engine.sendsTo));
+  }
+
+  // The calls a cloud voice was paid for in this run, failed runs included:
+  // said, and added to <video>/audio/calls.log, a line a run, to set against
+  // the account's usage page.
+  const sent = { speech: 0, transcriptions: 0, characters: 0, seconds: 0 };
+  function logSent(to) {
+    if (!sent.speech && !sent.transcriptions) return;
+    const seconds = Math.round(sent.seconds);
+    console.log(`${to}: ${sent.speech} speech call(s) for ${sent.characters} characters and ${sent.transcriptions} transcription call(s) for ${seconds} s of audio this run (each run adds a line to audio/calls.log)`);
+    fs.appendFileSync(path.join(audioDir, "calls.log"), `${new Date().toISOString()} ${engine.name} speech=${sent.speech} characters=${sent.characters} transcriptions=${sent.transcriptions} audio_s=${seconds}\n`);
   }
 
   return { prepare, narrator: { engine: engine.name, voice, kept: !!narrator.kept }, release: async () => engine.release?.() };

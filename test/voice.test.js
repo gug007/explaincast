@@ -284,7 +284,7 @@ test("the cloud voice says how many lines go to OpenAI", async (t) => {
   const { audioDir } = cloudVoice(t, heard);
   const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {} });
   await voice().prepare([{ id: "a", text: "Save it." }]);
-  const said = () => console.log.mock.calls.map((c) => String(c.arguments[0])).filter((l) => l.startsWith("OpenAI:"));
+  const said = () => console.log.mock.calls.map((c) => String(c.arguments[0])).filter((l) => / go there /.test(l));
   assert.deepStrictEqual(said(), ["OpenAI: 1 line(s) go there to be voiced and transcribed, each with the voice's style"]);
   await voice().prepare([{ id: "a", text: "Save it." }, { id: "b", text: "Save it." }]);
   assert.match(said().at(-1), /^OpenAI: 1 line\(s\) go there .*; 1 spoken before stay as they are$/);
@@ -308,4 +308,15 @@ test("a line the voice keeps getting wrong is spoken again on the next run, not 
   const [line] = await voice().prepare([{ id: "a", text: "Save it now." }]);
   assert.strictEqual(calls[6].url.split("/").at(-1), "speech");
   assert.strictEqual(line.words.length, 3);
+});
+
+test("the paid calls of a run are said and logged in the video's audio folder", async (t) => {
+  const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it.", start: 0.2, end: 0.4 }];
+  const { audioDir } = cloudVoice(t, heard);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Save it." }, { id: "b", text: "Save it." }]);
+  const said = console.log.mock.calls.map((c) => String(c.arguments[0])).find((l) => /call\(s\)/.test(l));
+  assert.strictEqual(said, "OpenAI: 2 speech call(s) for 16 characters and 2 transcription call(s) for 1 s of audio this run (each run adds a line to audio/calls.log)");
+  assert.match(fs.readFileSync(path.join(audioDir, "calls.log"), "utf8"), /^\S+Z openai speech=2 characters=16 transcriptions=2 audio_s=1\n$/);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Save it." }]);
+  assert.strictEqual(fs.readFileSync(path.join(audioDir, "calls.log"), "utf8").split("\n").length, 2, "a run that sends nothing logs nothing");
 });
