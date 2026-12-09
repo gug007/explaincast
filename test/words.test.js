@@ -196,3 +196,9 @@ test("Russian and Ukrainian percent words and split thousands still count as sai
   assert.deepStrictEqual(untimed("Три, два, один, старт.", heard("3 2 1 старт")), []);
   assert.deepStrictEqual(norm("5-й"), ["five"]);
 });
+
+test("every Ukrainian apostrophe reads alike: ʼ, ’ and '", () => {
+  assert.deepStrictEqual(norm("зʼявиться"), norm("з'явиться"));
+  assert.deepStrictEqual(norm("з’явиться"), norm("з'явиться"));
+  assert.deepStrictEqual(untimed("Кнопка зʼявиться за пʼять секунд.", heard("Кнопка з'явиться за 5 секунд")), []);
+});
