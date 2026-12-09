@@ -247,3 +247,10 @@ test("a video with no language sends the transcriber none, as before", async (t)
   await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Save." }]);
   assert.strictEqual(calls[1].language, null);
 });
+
+test("a dry run estimates a Russian or Ukrainian line at their slower pace per word", async (t) => {
+  const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
+  t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
+  const [line] = await makeVoice({ audioDir, voice: "marin", style: "plain", language: "ru" }).prepare([{ id: "a", text: "Раз два три четыре." }], { dry: true });
+  assert.strictEqual(line.ms, 4 * 480 + 500);
+});
