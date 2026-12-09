@@ -57,6 +57,8 @@ For better audio, use the cloud voice from OpenAI. It sounds more natural and sp
 
 The same file can hold the words you want said or heard your way in every video, such as product names and people's names: `{ "pronounce": { "lpm": "l p m" }, "heard": { "clod": "Claude" } }`. Each new video starts with them, under its project's `.explaincast.json`.
 
+In Russian or Ukrainian, the cloud voice's transcript is told the narration's language, read from its letters, and the word check takes numbers written in digits or in words. Set `"language"` (`"en"`, `"ru"`, `"uk"` or another two-letter code) in `video.json` or `.explaincast.json` to name it yourself.
+
 `voice` also takes a voice's name: `af_heart` (the local default), `am_michael`, `bf_emma` or another English [Kokoro voice](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) for the local one, and `marin` (the default) or `cedar` for OpenAI's. A video already voiced keeps its voice until you name another.
 
 ### Set up your OpenAI key
@@ -129,7 +131,7 @@ Every video, client ones included, uses explaincast's own look by default: a war
 
 ## Good to know
 
-- **The cloud voice sends your narration to OpenAI**, for speech and transcription, on your own key. Check before narrating anything confidential with it. The local voice sends nothing, and the recording stays on your Mac with either.
+- **The cloud voice sends your narration to OpenAI**, for speech and transcription, on your own key. Check before narrating anything confidential with it. A line or a style with a `hide` term stops the run before anything is sent, and each run says how many lines go and adds its calls to the video's `audio/calls.log`. The local voice sends nothing, and the recording stays on your Mac with either.
 - **Nothing is blurred.** The checks flag your own account details, email addresses and any terms you list in `hide`, but they know no other names. For client work, record demo or staging data, or have a web video answer the app's requests with saved data (`mock` in [reference/beats.md](skills/explaincast/reference/beats.md)).
 - **Music:** public videos use "Vastness" by Andrew Ev from [Mixkit](https://mixkit.co/license/#musicFree), free for use in videos. Mixkit's terms forbid redistributing the file, so it isn't in this repo: the first public video downloads it. Set `"music": false` in `video.json` to go without.
 
