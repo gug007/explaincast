@@ -25,4 +25,13 @@ const languageOf = (video = {}) => (isLanguage(video.language) ? video.language 
 const WORD_MS = { ru: 480, uk: 480 };
 const wordMs = (language) => WORD_MS[language] ?? 370;
 
-module.exports = { guessLanguage, languageOf, isLanguage, wordMs };
+// The words a video writes for its viewer in its own language: the first
+// chapter's name when no line names one, and youtube.txt's headings.
+const WORDS = {
+  en: { intro: "Intro", learn: "You'll learn:", chapters: "Chapters:", tags: "Tags:" },
+  ru: { intro: "Вступление", learn: "Вы узнаете:", chapters: "Главы:", tags: "Теги:" },
+  uk: { intro: "Вступ", learn: "Ви дізнаєтеся:", chapters: "Розділи:", tags: "Теги:" },
+};
+const wordsFor = (language) => WORDS[language] || WORDS.en;
+
+module.exports = { guessLanguage, languageOf, isLanguage, wordMs, wordsFor };

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { guessLanguage, languageOf, isLanguage } = require("../skills/explaincast/scripts/lib/language");
+const { guessLanguage, languageOf, isLanguage, wordsFor } = require("../skills/explaincast/scripts/lib/language");
 
 test("a Cyrillic narration reads as Russian, or as Ukrainian when it writes і, ї, є or ґ", () => {
   assert.strictEqual(guessLanguage("Нажмите кнопку Loop, и через 55 секунд появится отчёт."), "ru");
@@ -25,4 +25,11 @@ test("video.json language wins over the narration's letters, and only a two-lett
   assert.strictEqual(languageOf({ narration: [{ id: "a", text: "Click it." }] }), null);
   assert.strictEqual(languageOf({ narration: [{ id: "a", text: "Click it." }], language: "en" }), "en");
   assert.ok(isLanguage("uk") && !isLanguage("ukr") && !isLanguage("RU") && !isLanguage(7));
+});
+
+test("youtube.txt's headings are in the video's language, English for any other", () => {
+  assert.deepStrictEqual(wordsFor("ru"), { intro: "Вступление", learn: "Вы узнаете:", chapters: "Главы:", tags: "Теги:" });
+  assert.strictEqual(wordsFor("uk").learn, "Ви дізнаєтеся:");
+  assert.strictEqual(wordsFor(null).learn, "You'll learn:");
+  assert.strictEqual(wordsFor("de").chapters, "Chapters:");
 });
