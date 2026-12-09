@@ -268,3 +268,24 @@ test("pronounce matches a whole word in any script, and only a whole word", () =
   assert.strictEqual(say("Write C++ code."), "Write C plus plus code.");
   assert.strictEqual(namesIn("Откройте замок.", { замок: "за́мок" }), "замок");
 });
+
+test("a hide term in a line or in the style stops the cloud voice before anything is sent", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, []);
+  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, hide: ["Иванов", "Acme Cloud"], ...opts });
+  await assert.rejects(voice().prepare([{ id: "a", text: "Позвоните Иванову завтра." }]), /nothing was sent to OpenAI[\s\S]*line "a": "Иванов"/);
+  await assert.rejects(voice({ style: "Sound like Acme Cloud's own presenter." }).prepare([{ id: "a", text: "Open it." }]), /the voice's style: "Acme Cloud"/);
+  await assert.rejects(voice({ pronounce: { ACME: "acme cloud" } }).prepare([{ id: "a", text: "Open ACME now." }]), /line "a": "Acme Cloud"/);
+  assert.strictEqual(calls.length, 0);
+  await voice().prepare([{ id: "a", text: "Позвоните Иванову завтра." }], { dry: true });
+});
+
+test("the cloud voice says how many lines go to OpenAI", async (t) => {
+  const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it.", start: 0.2, end: 0.4 }];
+  const { audioDir } = cloudVoice(t, heard);
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {} });
+  await voice().prepare([{ id: "a", text: "Save it." }]);
+  const said = () => console.log.mock.calls.map((c) => String(c.arguments[0])).filter((l) => l.startsWith("OpenAI:"));
+  assert.deepStrictEqual(said(), ["OpenAI: 1 line(s) go there to be voiced and transcribed, each with the voice's style"]);
+  await voice().prepare([{ id: "a", text: "Save it." }, { id: "b", text: "Save it." }]);
+  assert.match(said().at(-1), /^OpenAI: 1 line\(s\) go there .*; 1 spoken before stay as they are$/);
+});

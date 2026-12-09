@@ -413,6 +413,25 @@ function findPhrase(all, want, from = 0) {
   return -1;
 }
 
+// Whether `text` names `term` (video.json "hide"), however either is
+// written: the term's words in a row, the last one in its other forms too.
+// An English word may take an "s" ("Acme's"); a Russian or Ukrainian one,
+// whose cases change its ending, is matched by its start without the closing
+// vowel when four letters or more remain ("Иванов" in "Иванова", "Колесо" in
+// "колеса", "Мария" in "Марию").
+const CYRILLIC_WORD = /^\p{Script=Cyrillic}+$/u;
+function mentions(text, term) {
+  const all = norm(text);
+  const want = norm(String(term));
+  if (!want.length) return false;
+  const last = want.length - 1;
+  const stem = CYRILLIC_WORD.test(want[last]) ? want[last].replace(/[аяоеыиуюьіє]$/u, "") : null;
+  const forms = [want[last], `${want[last]}s`, `${want[last]}es`];
+  const fits = (w, k) => (k < last ? w === want[k] : stem ? w === want[k] || (stem.length >= 4 && w.startsWith(stem)) : forms.includes(w));
+  for (let i = 0; i + want.length <= all.length; i++) if (want.every((_, k) => fits(all[i + k], k))) return true;
+  return false;
+}
+
 // The narration clock a stage keeps: which line is playing, when it started,
 // and where in it a cue phrase is spoken.
 // The narration clock. In a check (`fast`, make.js --check) a wait lasts only
@@ -547,4 +566,4 @@ class Timing {
   }
 }
 
-module.exports = { sleep, norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, heardTable, Timing };
+module.exports = { sleep, norm, alignWords, transcriptGaps, onsets, findPhrase, mentions, setHeard, heardTable, Timing };

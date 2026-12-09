@@ -103,6 +103,8 @@ module.exports = {
   name: "openai",
   model: MODEL,
   voice: "marin",
+  // Where a line's text, style and clip go (voice.js checks them first).
+  sendsTo: "OpenAI",
   // Lines voiced at once: each is a speech call and a transcription call, well
   // under a paid account's per-minute limits.
   jobs: 4,

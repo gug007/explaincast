@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, heardTable, Timing } = require("../skills/explaincast/scripts/lib/words");
+const { norm, alignWords, transcriptGaps, onsets, findPhrase, mentions, setHeard, heardTable, Timing } = require("../skills/explaincast/scripts/lib/words");
 
 const heard = (text, step = 300) => text.split(" ").map((word, i) => ({ word, start: (i * step) / 1000, end: (i * step + 250) / 1000 }));
 
@@ -201,4 +201,17 @@ test("every Ukrainian apostrophe reads alike: ʼ, ’ and '", () => {
   assert.deepStrictEqual(norm("зʼявиться"), norm("з'явиться"));
   assert.deepStrictEqual(norm("з’явиться"), norm("з'явиться"));
   assert.deepStrictEqual(untimed("Кнопка зʼявиться за пʼять секунд.", heard("Кнопка з'явиться за 5 секунд")), []);
+});
+
+test("a hide term is found in its other forms, and not inside other words", () => {
+  assert.ok(mentions("Позвоните Иванову завтра.", "Иванов"));
+  assert.ok(mentions("Колеса крутятся.", "Колесо"));
+  assert.ok(mentions("Спросите Марию.", "Мария"));
+  assert.ok(mentions("Зʼявиться у Колесі.", "колесо"));
+  assert.ok(mentions("Open Acme's plan, then two Acmes.", "Acme"));
+  assert.ok(mentions("Open ACME Cloud now.", "acme cloud"));
+  assert.ok(!mentions("Run the problem fix.", "Rob"));
+  assert.ok(!mentions("About starting a project.", "Start"));
+  assert.ok(!mentions("Ленты нет.", "Лена"), "a short Cyrillic name is matched whole");
+  assert.ok(!mentions("Open it.", ""));
 });

@@ -5,7 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { alignWords, heardTable } = require("./words");
+const { alignWords, heardTable, mentions } = require("./words");
 const { userSettings } = require("./settings");
 const local = require("./local");
 const openai = require("./openai");
@@ -115,8 +115,9 @@ function namesIn(text, pronounce) {
 
 // `tempo` speeds a clip up after it is spoken (pitch kept), before its words
 // are timed, so the onsets match what plays. `language` (language.js) goes to
-// the transcriber; null leaves it to guess.
-function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, language = null, env, settings }) {
+// the transcriber; null leaves it to guess. `hide` (video.json) are terms that
+// must not leave this Mac in what a cloud voice is sent.
+function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, language = null, hide, env, settings }) {
   const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings });
   const { engine, voice } = narrator;
   const style = engine.styled ? styled : "";
@@ -144,23 +145,29 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     return had === want && hadText.join("\n") === wantText.join("\n");
   }
 
+  // Whether the clip on disk does for `line`: "same" when it was spoken for
+  // this text, "style" when only the default style changed since, else null.
+  // `respeak` speaks even a line whose clip is for this very text, unless the
+  // voice would only say it the same way again; a re-cut (`cachedOnly`) never
+  // speaks.
+  function onDisk(line, cachedOnly = false) {
+    const wav = path.join(audioDir, `${line.id}.wav`);
+    const stamp = path.join(audioDir, `${line.id}.txt`);
+    if ((respeak && engine.respeaks && !cachedOnly) || !fs.existsSync(wav) || !fs.existsSync(stamp)) return null;
+    const had = fs.readFileSync(stamp, "utf8");
+    const key = `${head}\n${style}\n${spoken(line.text)}`;
+    return had === key ? "same" : keepsSpokenClip(had, key) ? "style" : null;
+  }
+
   // `cachedOnly` (a re-cut) never speaks: a line whose clip no longer
   // matches its text stops the run, since the new clip changes the timing.
-  // `respeak` speaks even a line whose clip is for this very text, unless the
-  // voice would only say it the same way again.
   async function tts(line, { fresh = false, cachedOnly = false } = {}) {
     const wav = path.join(audioDir, `${line.id}.wav`);
     const stamp = path.join(audioDir, `${line.id}.txt`);
     const key = `${head}\n${style}\n${spoken(line.text)}`;
-    const again = fresh || (respeak && engine.respeaks && !cachedOnly);
-    if (!again && fs.existsSync(wav) && fs.existsSync(stamp)) {
-      const had = fs.readFileSync(stamp, "utf8");
-      if (had === key) return { wav, cached: true };
-      if (keepsSpokenClip(had, key)) {
-        console.log(`audio ${line.id}: keeping the clip spoken with the previous style (--respeak to re-speak)`);
-        return { wav, cached: true };
-      }
-    }
+    const kept = !fresh && onDisk(line, cachedOnly);
+    if (kept === "style") console.log(`audio ${line.id}: keeping the clip spoken with the previous style (--respeak to re-speak)`);
+    if (kept) return { wav, cached: true };
     if (cachedOnly) {
       throw new Error(`audio ${line.id}: the line has no clip for its current text; a re-cut never speaks. Run --speak-only to voice it, then --mux-only again, which checks the new clip still fits the take; or put the old text back`);
     }
@@ -210,6 +217,25 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     throw new Error(`audio ${line.id}: the voice keeps dropping words; rephrase the line.\n  text:  ${spoken(line.text)}\n${heard.map((h, i) => `  try ${i + 1}: ${h}`).join("\n")}`);
   }
 
+  // What a cloud voice is about to be sent: the text of every line it speaks,
+  // as written and as said, and the style with each. A "hide" term there stops
+  // the run before anything leaves this Mac; else it says how much goes.
+  const terms = Array.isArray(hide) ? hide.filter((t) => typeof t === "string" && t.trim()) : [];
+  function beforeSending(lines, to) {
+    const outgoing = lines.filter((l) => !onDisk(l));
+    if (!outgoing.length) return;
+    const found = (text) => terms.filter((t) => mentions(text, t));
+    const leaks = [
+      ...outgoing.flatMap((l) => found(`${l.text} ${spoken(l.text)}`).map((t) => `line "${l.id}": "${t}"`)),
+      ...found(style || "").map((t) => `the voice's style: "${t}"`),
+    ];
+    if (leaks.length) {
+      throw new Error(`nothing was sent to ${to}: a video.json "hide" term is in what it would be sent\n  ${leaks.join("\n  ")}\nReword it, or take the term out of "hide" if it may leave this Mac`);
+    }
+    const rest = lines.length - outgoing.length;
+    console.log(`${to}: ${outgoing.length} line(s) go there to be voiced and transcribed, each with the voice's style${rest ? `; ${rest} spoken before stay as they are` : ""}`);
+  }
+
   // A dry run uses the real length of a line that has been spoken as it stands.
   function hasClip(line) {
     const stamp = path.join(audioDir, `${line.id}.txt`);
@@ -228,6 +254,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
       const no = line.text && engine.cannotSay?.(spoken(line.text));
       if (no) throw new Error(`line "${line.id}": ${no}`);
     }
+    if (engine.sendsTo && !dry && !cachedOnly) beforeSending(narration.filter((l) => l.text), engine.sendsTo);
     return mapLimit(narration, engine.jobs, async (line) => {
       if (!line.text) return { ...line, ms: line.ms ?? SILENT_MS, silent: true };
       if (dry && !hasClip(line)) {
