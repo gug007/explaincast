@@ -1,5 +1,5 @@
 // Narration clips: one clip per line from the video's narrator (the local
-// voice, or OpenAI's), cached by model, voice, style and text, with word
+// voice, macOS's for a language the local voice can't speak, or OpenAI's), cached by model, voice, style and text, with word
 // onsets so a beat can land an action on a spoken word (and a caption can
 // light the word up).
 const fs = require("fs");
@@ -10,18 +10,19 @@ const { userSettings } = require("./settings");
 const { wordMs } = require("./language");
 const local = require("./local");
 const openai = require("./openai");
+const apple = require("./apple");
 
-const ENGINES = { local, openai, cloud: openai };
+const ENGINES = { local, openai, cloud: openai, apple };
 const SILENT_MS = 3000;
 
-// video.json "voice": an engine ("local", "openai"), one of its voices
-// ("af_heart", "marin"), or both ("openai/cedar").
+// video.json "voice": an engine ("local", "openai", "apple"), one of its
+// voices ("af_heart", "marin"), or both ("openai/cedar", "apple/Milena").
 function parseVoice(setting) {
   const [first, name, ...rest] = String(setting).trim().split("/");
   const engine = Object.hasOwn(ENGINES, first) ? ENGINES[first] : null;
   if (engine && !rest.length) return { engine, voice: name || engine.voice };
-  if (name != null) throw new Error(`"voice" is "local", "openai", a voice's name, or both as in "openai/cedar" (got "${setting}")`);
-  return { engine: local.hasVoice(first) ? local : openai, voice: first };
+  if (name != null) throw new Error(`"voice" is "local", "openai", "apple", a voice's name, or both as in "openai/cedar" (got "${setting}")`);
+  return { engine: local.hasVoice(first) ? local : apple.hasVoice(first) ? apple : openai, voice: first };
 }
 
 // Who spoke the clips already in `audioDir`, from their stamps.
@@ -34,7 +35,7 @@ function spokenBy(audioDir) {
   }
   for (const f of stamps) {
     const [model, voice] = fs.readFileSync(path.join(audioDir, f), "utf8").split("\n")[0].split("@")[0].split("/");
-    const engine = [local, openai].find((e) => e.model === model);
+    const engine = [local, openai, apple].find((e) => e.model === model);
     if (engine && voice) return { engine, voice };
   }
   return null;
@@ -45,11 +46,17 @@ function spokenBy(audioDir) {
 // can't; else the user's settings.json, read on every run so a change reaches
 // agents already running; else EXPLAINCAST_VOICE, which a running agent keeps
 // from when it started; else the local voice. `respeak` voices every line
-// again, so it lets go of the clips' narrator.
-function narratorOf({ voice, audioDir, respeak = false, env = process.env, settings } = {}) {
-  if (voice) return parseVoice(voice);
-  const usual = parseVoice((settings ?? userSettings()).voice || env.EXPLAINCAST_VOICE || "local");
+// again, so it lets go of the clips' narrator. The local voice speaks English
+// only, so for a narration in another `language` (language.js) macOS's voice
+// for it speaks instead, as free and as private.
+function narratorOf({ voice, audioDir, respeak = false, env = process.env, settings, language = null } = {}) {
   const clips = !respeak && audioDir ? spokenBy(audioDir) : null;
+  const spoken = (n) => (n.engine === local && n.voice === local.voice && language && language !== "en" ? { engine: apple, voice: apple.voice } : n);
+  // macOS's best voice is the one the clips were spoken with, until
+  // --respeak, so a voice downloaded since doesn't change a video's lines.
+  const same = (n) => (n.engine === apple && n.voice == null && clips?.engine === apple ? clips : n);
+  if (voice) return same(spoken(parseVoice(voice)));
+  const usual = same(spoken(parseVoice((settings ?? userSettings()).voice || env.EXPLAINCAST_VOICE || "local")));
   const kept = clips && (clips.engine !== usual.engine || clips.voice !== usual.voice);
   return kept ? { ...clips, kept: true } : usual;
 }
@@ -119,8 +126,9 @@ function namesIn(text, pronounce) {
 // the transcriber; null leaves it to guess. `hide` (video.json) are terms that
 // must not leave this Mac in what a cloud voice is sent.
 function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, language = null, hide, env, settings }) {
-  const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings });
-  const { engine, voice } = narrator;
+  const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings, language });
+  const { engine } = narrator;
+  const voice = engine.resolve ? engine.resolve(narrator.voice, language) : narrator.voice;
   const style = engine.styled ? styled : "";
   const spoken = speaker(pronounce);
   const table = heardTable(heard, pronounce);

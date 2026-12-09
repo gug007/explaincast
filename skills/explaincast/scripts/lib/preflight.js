@@ -13,6 +13,8 @@ const { audienceOf } = require("./audience");
 const { narratorOf } = require("./voice");
 const local = require("./local");
 const openai = require("./openai");
+const apple = require("./apple");
+const { languageOf } = require("./language");
 
 const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 let cli;
@@ -83,12 +85,20 @@ async function voice() {
   if (!audio || muxOnly) return;
   let narrator;
   try {
-    narrator = narratorOf({ voice: video.voice, audioDir: dir && path.join(dir, "audio"), respeak: !!o.respeak });
+    narrator = narratorOf({ voice: video.voice, audioDir: dir && path.join(dir, "audio"), respeak: !!o.respeak, language: languageOf(video) });
   } catch (e) {
     return missing.push(video.voice ? `video.json ${e.message}` : e.message);
   }
   if (narrator.engine === openai) {
     if (!openai.hasKey()) missing.push(`an OpenAI API key, for the cloud voice (or "voice": "local" in video.json, which needs none):\n${openai.KEY_STEPS}`);
+    return;
+  }
+  if (narrator.engine === apple) {
+    try {
+      done.push(...(await apple.setup((m) => console.log(`preflight: ${m}`), { voice: narrator.voice, language: languageOf(video) })));
+    } catch (e) {
+      missing.push(`macOS's voice: ${e.message}`);
+    }
     return;
   }
   try {
