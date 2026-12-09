@@ -26,15 +26,17 @@ const ordinalOf = (w) => ORDINAL_OF[w] || (w.endsWith("y") ? `${w.slice(0, -1)}i
 // "все" (or "café" and "cafe") are the same word. Every dot between digits
 // splits them, so a version reads as its parts ("3.2.7": three two seven), and
 // "5th" reads "fifth". A Russian or Ukrainian ending after a hyphen ("5-й",
-// "90-х", "1-ше") goes, leaving the number. A word spelled from digits keeps
-// them (`digits`), and the words of one written number share an `id`
-// (prefixed by `group`).
+// "90-х", "1-ше") goes, leaving the number. Every apostrophe goes, the ʼ
+// Ukrainian writes too (a letter to Unicode), so "зʼявиться" is "з'явиться".
+// A word spelled from digits keeps them (`digits`), and the words of one
+// written number share an `id` (prefixed by `group`).
 // Each word of the text reduces on its own, so the words of a text are those
 // of its words in turn (captions.js counts on that).
 const tokens = (t, group = "") =>
   t
     .toLowerCase()
     .replace(/(\d)[-‐‑–]\p{Script=Cyrillic}{1,4}(?![\p{L}\p{N}])/gu, "$1")
+    .replace(/[ʼʻ]/g, "")
     .replace(/%/g, " percent")
     .replace(/(\d)\.(?=\d)/g, "$1 ")
     .normalize("NFD")
