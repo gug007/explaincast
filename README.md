@@ -45,6 +45,8 @@ Every run checks the machine first and tells you what is missing. No account or 
 
 By default the narration is spoken on your Mac by [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), and [Whisper](https://github.com/openai/whisper) times its words. It needs no key and sends nothing anywhere. The first video downloads both into `~/Library/Caches/explaincast/voice`, about 1 GB. The local voice speaks English only.
 
+A narration in another language, such as Russian or Ukrainian, is spoken by macOS's own voice for it instead, also free and on your Mac: the best one installed (Premium, then Enhanced, then the built-in one, such as Milena for Russian or Lesya for Ukrainian), with Apple's on-device dictation timing its words. Dictation needs macOS 26 or later and downloads its language from Apple once. For a better voice, download an Enhanced or Premium one in System Settings > Accessibility > Spoken Content > System voice > Manage Voices; `"voice": "apple/Katya"` picks one by name.
+
 For better audio, use the cloud voice from OpenAI. It sounds more natural and speaks other languages, and it needs your own API key ([set it up](#set-up-your-openai-key) once). Then ask the agent for the cloud voice, or choose it yourself:
 
 | For | Set |

@@ -15,9 +15,9 @@ macOS only. `take.sh` checks the machine before every run and names whatever is 
 
 ## Voice
 
-The narrator is the local voice unless the video names another or the user picked one for every video (`voice` in `~/Library/Application Support/explaincast/settings.json`, else `EXPLAINCAST_VOICE`). The local voice runs on the Mac, needs no key, sends nothing anywhere and speaks English only. The first run that voices a line downloads it, about 1 GB, so give that run a timeout of ten minutes or more.
+The narrator is the local voice unless the video names another or the user picked one for every video (`voice` in `~/Library/Application Support/explaincast/settings.json`, else `EXPLAINCAST_VOICE`). The local voice runs on the Mac, needs no key, sends nothing anywhere and speaks English; a narration in another language (Russian, Ukrainian, ...) is spoken by macOS's own voice for it, as free and as private, with Apple's dictation timing its words on macOS 26 or later. When preflight says only macOS's built-in voice is installed, tell the user an Enhanced one sounds better and where to download it. The first run that voices a line downloads it, about 1 GB, so give that run a timeout of ten minutes or more.
 
-The cloud voice, OpenAI's, sounds more natural and speaks other languages. Use it when the user asks for it or for better audio, or when the narration isn't in English: set `"voice": "openai"` in `video.json`, then voice and take again. It needs the user's OpenAI API key. If the key is missing, give the user the steps `take.sh` prints and wait for them to finish. Never ask for the key in the chat or run the Keychain command for them, since it prompts for the key.
+The cloud voice, OpenAI's, sounds more natural and speaks other languages. Use it when the user asks for it or for better audio: set `"voice": "openai"` in `video.json`, then voice and take again. It needs the user's OpenAI API key. If the key is missing, give the user the steps `take.sh` prints and wait for them to finish. Never ask for the key in the chat or run the Keychain command for them, since it prompts for the key.
 
 A video keeps the voice its clips were spoken by until `voice` names another or `--respeak` runs.
 

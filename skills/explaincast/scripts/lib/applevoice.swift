@@ -74,7 +74,7 @@ case "say":
 
 case "ready", "words":
     guard #available(macOS 26.0, *) else {
-        fail("Apple's on-device dictation, which times the words, needs macOS 26 or later", 2)
+        fail("Apple's on-device dictation, which times the words, needs macOS 26 or later; on this Mac set \"voice\": \"openai\" in video.json for the cloud voice", 2)
     }
     let language = args[1] == "ready" ? args[2] : (args.count >= 4 ? args[3] : "")
     guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)) else {
