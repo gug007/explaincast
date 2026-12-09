@@ -3,7 +3,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { makeVoice, narratorOf, namesIn, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
+const { makeVoice, narratorOf, namesIn, speaker, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
 const { userSettings } = require("../skills/explaincast/scripts/lib/settings");
 const { post } = require("../skills/explaincast/scripts/lib/openai");
 const { wav } = require("../skills/explaincast/scripts/lib/local");
@@ -258,4 +258,13 @@ test("--respeak speaks again a line whose text is unchanged, and a re-cut still 
   assert.strictEqual(calls.length, 2, "a re-cut never speaks");
   await voice({ respeak: true }).prepare(narration);
   assert.deepStrictEqual(calls.slice(2).map((c) => c.url.split("/").at(-1)), ["speech", "transcriptions"]);
+});
+
+test("pronounce matches a whole word in any script, and only a whole word", () => {
+  const say = speaker({ замок: "за́мок", мука: "му́ка", nginx: "engine x", "C++": "C plus plus" });
+  assert.strictEqual(say("Открой замок, потом *мука*."), "Открой за́мок, потом му́ка.");
+  assert.strictEqual(say("Замочек и замоки не трогаем, мукой тоже."), "Замочек и замоки не трогаем, мукой тоже.");
+  assert.strictEqual(say("Run nginx's config, not nginxy."), "Run engine x's config, not nginxy.");
+  assert.strictEqual(say("Write C++ code."), "Write C plus plus code.");
+  assert.strictEqual(namesIn("Откройте замок.", { замок: "за́мок" }), "замок");
 });

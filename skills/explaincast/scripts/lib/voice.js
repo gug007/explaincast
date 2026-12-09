@@ -86,8 +86,10 @@ async function mapLimit(items, limit, fn) {
 
 // video.json "pronounce" swaps a word for how the voice should say it (the
 // captions keep the written one); `*word*` marks a highlight, never read aloud.
+// A word ends where letters end in any script: \b knows only Latin ones, so
+// "замок" never matched.
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const wordRe = (word, flags) => new RegExp(`\\b${escapeRe(word)}\\b`, flags);
+const wordRe = (word, flags = "") => new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(word)}(?![\\p{L}\\p{N}_])`, `${flags}u`);
 function speaker(pronounce = {}) {
   const rules = Object.entries(pronounce).map(([word, say]) => [wordRe(word, "g"), say]);
   return (text) => rules.reduce((t, [re, say]) => t.replace(re, say), text.replace(/\*/g, ""));
