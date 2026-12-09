@@ -249,3 +249,16 @@ test("--respeak speaks again a line whose text is unchanged, and a re-cut still 
   await voice({ respeak: true }).prepare(narration);
   assert.deepStrictEqual(calls.slice(2).map((c) => c.url.split("/").at(-1)), ["speech", "transcriptions"]);
 });
+
+test("a line the voice keeps getting wrong is spoken again on the next run, not kept", async (t) => {
+  const heard = [];
+  const { audioDir, calls } = cloudVoice(t, heard);
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {} });
+  await assert.rejects(voice().prepare([{ id: "a", text: "Save it now." }]), /rephrase the line[\s\S]*the next run speaks the line again/);
+  assert.strictEqual(calls.length, 6, "three tries");
+  assert.ok(fs.existsSync(path.join(audioDir, "a.wav")), "the last try stays to be listened to");
+  heard.push({ word: "Save", start: 0, end: 0.2 }, { word: "it", start: 0.2, end: 0.3 }, { word: "now.", start: 0.3, end: 0.5 });
+  const [line] = await voice().prepare([{ id: "a", text: "Save it now." }]);
+  assert.strictEqual(calls[6].url.split("/").at(-1), "speech");
+  assert.strictEqual(line.words.length, 3);
+});
