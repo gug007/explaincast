@@ -356,37 +356,48 @@ function inContext(list, a, b) {
 }
 
 // The written words the transcript has no match for, in runs, each set
-// against what was heard between its matched neighbours. Nothing heard there
-// means the voice skipped the run ("skipped"). A short run heard as a few
-// other words is most likely a name the transcript spells its own way
-// ("spelling"), and `heard` is the video.json entry that matches it; anything
-// longer may be the voice saying something else ("differs").
-function transcriptGaps(text, words = []) {
-  const { all, times, spoken, heardAt } = alignWords(text, words);
-  const written = text.split(/\s+/).filter(Boolean);
-  const wordOf = written.flatMap((w, n) => norm(w).map(() => n));
-  const said = words.map((w) => (w.word || "").trim());
-  const gaps = [];
+// against what was heard between its matched neighbours: words [i, end] of
+// the text, spoken words [from, to). Nothing heard there means the voice
+// skipped the run ("skipped"). A short run heard as a few other words is most
+// likely a name the transcript spells its own way ("spelling"); anything
+// longer may be the voice saying something else ("differs"). `aligned` is
+// alignWords()'s result.
+function gapRuns({ all, times, spoken, heardAt }) {
+  const runs = [];
   for (let i = 0; i < all.length; i++) {
     if (times[i] != null) continue;
     let end = i;
     while (end + 1 < all.length && times[end + 1] == null) end++;
     const from = i > 0 ? heardAt[i - 1][1] : 0;
     const to = end + 1 < all.length ? heardAt[end + 1][0] : spoken.length;
-    const wrote = all.slice(i, end + 1);
-    const heard = spoken.slice(from, to).map((s) => s.n);
-    const at = from < spoken.length ? spoken[from].src : said.length;
-    const [ha, hb] = heard.length ? [spoken[from].src, spoken[to - 1].src] : [at, at - 1];
-    const kind = !heard.length ? "skipped" : heard.length <= 3 && wrote.length <= 4 ? "spelling" : "differs";
-    gaps.push({
+    const heard = Math.max(0, to - from);
+    const kind = !heard ? "skipped" : heard <= 3 && end - i + 1 <= 4 ? "spelling" : "differs";
+    runs.push({ i, end, from, to, kind });
+    i = end;
+  }
+  return runs;
+}
+
+// gapRuns() as the report shows them: the run in its written context, what
+// was heard there, and for a spelling the video.json "heard" entry that
+// matches it. `table` is the "heard" entries to match by, setHeard's by
+// default.
+function transcriptGaps(text, words = [], table = HEARD) {
+  const aligned = alignWords(text, words, table);
+  const written = text.split(/\s+/).filter(Boolean);
+  const wordOf = written.flatMap((w, n) => norm(w).map(() => n));
+  const said = words.map((w) => (w.word || "").trim());
+  return gapRuns(aligned).map(({ i, end, from, to, kind }) => {
+    const heard = aligned.spoken.slice(from, to).map((s) => s.n);
+    const at = from < aligned.spoken.length ? aligned.spoken[from].src : said.length;
+    const [ha, hb] = heard.length ? [aligned.spoken[from].src, aligned.spoken[to - 1].src] : [at, at - 1];
+    return {
       kind,
       wrote: inContext(written, wordOf[i], wordOf[end]),
       heard: inContext(said, ha, hb),
-      ...(kind === "spelling" && { entry: { [heard.join(" ")]: wrote.join(" ") } }),
-    });
-    i = end;
-  }
-  return gaps;
+      ...(kind === "spelling" && { entry: { [heard.join(" ")]: aligned.all.slice(i, end + 1).join(" ") } }),
+    };
+  });
 }
 
 // An onset for every word of `text`; a word the transcript missed is placed
@@ -566,4 +577,4 @@ class Timing {
   }
 }
 
-module.exports = { sleep, norm, alignWords, transcriptGaps, onsets, findPhrase, mentions, setHeard, heardTable, Timing };
+module.exports = { sleep, norm, alignWords, gapRuns, transcriptGaps, onsets, findPhrase, mentions, setHeard, heardTable, Timing };

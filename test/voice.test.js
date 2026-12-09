@@ -320,3 +320,23 @@ test("the paid calls of a run are said and logged in the video's audio folder", 
   await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Save it." }]);
   assert.strictEqual(fs.readFileSync(path.join(audioDir, "calls.log"), "utf8").split("\n").length, 2, "a run that sends nothing logs nothing");
 });
+
+test("a name the transcript spells its own way is no reason to pay for the line again", async (t) => {
+  const heard = ["Потом", "включаем", "галочку", "Старт", "он", "клик."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const { audioDir, calls } = cloudVoice(t, heard);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Потом включаем галочку Start on click." }]);
+  assert.strictEqual(calls.length, 2, "spoken once");
+});
+
+test("a swallowed ending, or something else said, still has the line spoken again", async (t) => {
+  const swallowed = cloudVoice(t, ["Save", "it", "now."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  const voice = (audioDir) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {} });
+  await assert.rejects(voice(swallowed.audioDir).prepare([{ id: "a", text: "Save it now. Then close the window." }]), /rephrase the line/);
+  assert.strictEqual(swallowed.calls.length, 6, "three tries");
+});
+
+test("a long run heard as other words has the line spoken again", async (t) => {
+  const differs = cloudVoice(t, ["Open", "the", "big", "red", "menu", "on", "the", "left", "today."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  await assert.rejects(makeVoice({ audioDir: differs.audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Open the settings page and pick your plan today." }]), /rephrase the line/);
+  assert.strictEqual(differs.calls.length, 6);
+});

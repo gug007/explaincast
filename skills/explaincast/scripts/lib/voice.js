@@ -5,7 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { alignWords, heardTable, mentions } = require("./words");
+const { alignWords, gapRuns, heardTable, mentions } = require("./words");
 const { userSettings } = require("./settings");
 const { wordMs } = require("./language");
 const local = require("./local");
@@ -127,11 +127,15 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   // A voice can swallow a short closing sentence; a clip has to carry every
   // word (in particular the last ones). A word the transcript writes as
   // written rather than as "pronounce" has it said ("LPM" for "l p m") counts.
+  // So does a word heard as a few other words, a name the transcript spells
+  // its own way ("Loop" as "лоб"): speaking the line again would not change
+  // the spelling, only the bill, and the report's voice check notes it.
   function missingWords(line, words) {
-    const { all, times } = alignWords(spoken(line.text), words, table);
-    const missed = all.filter((_, i) => times[i] == null);
-    const tailLost = times.slice(-2).some((t) => t == null);
-    return missed.length > all.length * 0.15 || tailLost ? missed : [];
+    const aligned = alignWords(spoken(line.text), words, table);
+    const runs = gapRuns(aligned).filter((r) => r.kind !== "spelling");
+    const missed = runs.flatMap((r) => aligned.all.slice(r.i, r.end + 1));
+    const tailLost = runs.some((r) => r.end >= aligned.all.length - 2);
+    return missed.length > aligned.all.length * 0.15 || tailLost ? missed : [];
   }
   fs.mkdirSync(audioDir, { recursive: true });
   const head = tempo === 1 ? `${engine.model}/${voice}` : `${engine.model}/${voice}@${tempo}`;
