@@ -289,3 +289,10 @@ test("the cloud voice says how many lines go to OpenAI", async (t) => {
   await voice().prepare([{ id: "a", text: "Save it." }, { id: "b", text: "Save it." }]);
   assert.match(said().at(-1), /^OpenAI: 1 line\(s\) go there .*; 1 spoken before stay as they are$/);
 });
+
+test("a dry run estimates a Russian or Ukrainian line at their slower pace per word", async (t) => {
+  const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
+  t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
+  const [line] = await makeVoice({ audioDir, voice: "marin", style: "plain", language: "ru" }).prepare([{ id: "a", text: "Раз два три четыре." }], { dry: true });
+  assert.strictEqual(line.ms, 4 * 480 + 500);
+});

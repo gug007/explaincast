@@ -20,4 +20,9 @@ const isLanguage = (code) => typeof code === "string" && /^[a-z]{2}$/.test(code)
 // lint doesn't check first, guesses instead of sending it on.
 const languageOf = (video = {}) => (isLanguage(video.language) ? video.language : guessLanguage((video.narration || []).map((l) => l.text || "").join(" ")));
 
-module.exports = { guessLanguage, languageOf, isLanguage };
+// How long a word takes to say, for a line not voiced yet: Russian words ran
+// 483 ms each in a real video, a third more than English's 370.
+const WORD_MS = { ru: 480, uk: 480 };
+const wordMs = (language) => WORD_MS[language] ?? 370;
+
+module.exports = { guessLanguage, languageOf, isLanguage, wordMs };

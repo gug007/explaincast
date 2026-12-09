@@ -7,6 +7,7 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 const { alignWords, heardTable, mentions } = require("./words");
 const { userSettings } = require("./settings");
+const { wordMs } = require("./language");
 const local = require("./local");
 const openai = require("./openai");
 
@@ -259,7 +260,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
       if (!line.text) return { ...line, ms: line.ms ?? SILENT_MS, silent: true };
       if (dry && !hasClip(line)) {
         const count = line.text.split(/\s+/).length;
-        return { ...line, ms: Math.round((count * 370) / tempo) + 500 };
+        return { ...line, ms: Math.round((count * wordMs(language)) / tempo) + 500 };
       }
       const { wav, words: w, cached } = await speak(line, cachedOnly || dry);
       const ms = durationMs(wav);
