@@ -27,7 +27,7 @@ const { chooseCover } = require("./coverpick");
 const { audienceOf } = require("./audience");
 const { lookOf } = require("./look");
 const { setHeard } = require("./words");
-const { languageOf } = require("./language");
+const { languageOf, wordsFor } = require("./language");
 
 const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 let o, DIR;
@@ -324,7 +324,8 @@ async function makeVertical(lines) {
 function writeYoutube(list) {
   const y = video.youtube;
   if (!y) return;
-  const text = [video.title, "", ...(y.hook || []), "", ...(y.learn?.length ? ["You'll learn:", ...y.learn.map((l) => `- ${l}`), ""] : []), ...(list.length >= 3 ? ["Chapters:", ...list.map((c) => `${mmss(c.ms)} ${c.name}`), ""] : []), `Tags: ${(y.tags || []).join(", ")}`];
+  const say = wordsFor(language);
+  const text = [video.title, "", ...(y.hook || []), "", ...(y.learn?.length ? [say.learn, ...y.learn.map((l) => `- ${l}`), ""] : []), ...(list.length >= 3 ? [say.chapters, ...list.map((c) => `${mmss(c.ms)} ${c.name}`), ""] : []), `${say.tags} ${(y.tags || []).join(", ")}`];
   fs.writeFileSync(path.join(DIR, "youtube.txt"), `${text.join("\n")}\n`);
 }
 

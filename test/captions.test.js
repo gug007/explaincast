@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const { buildCues, toSrt, toVtt, transcript, wrap } = require("../skills/explaincast/scripts/lib/captions");
-const { chapters } = require("../skills/explaincast/scripts/lib/chapters");
+const { chapters, chapterMarks } = require("../skills/explaincast/scripts/lib/chapters");
 
 const words = (text, step = 280) => text.split(" ").map((word, i) => ({ word, start: (i * step) / 1000, end: (i * step + 240) / 1000 }));
 
@@ -123,4 +123,13 @@ test("a Russian or Ukrainian caption line never ends on a preposition or a conju
   assert.strictEqual(wrap("Відкрийте налаштування шаблону і ввімкніть прапорець на панелі"), "Відкрийте налаштування шаблону\nі ввімкніть прапорець на панелі");
   assert.doesNotMatch(wrap("Нажмите на кнопку в правом углу и подождите пару секунд"), /\s(в|и|на)\n/);
   assert.doesNotMatch(wrap("Затем откройте вкладку Отчёт Продаж и выберите нужный период"), /Отчёт\nПродаж/);
+});
+
+test("the first chapter is named in the video's language when no line names it", () => {
+  const t = { lines: [{ id: "a", startMs: 500, ms: 3000 }], cards: [] };
+  const name = (video) => chapterMarks(t, video)[0].name;
+  assert.strictEqual(name({ narration: [{ id: "a", text: "Нажмите кнопку." }] }), "Вступление");
+  assert.strictEqual(name({ narration: [{ id: "a", text: "Натисніть кнопку." }] }), "Вступ");
+  assert.strictEqual(name({ narration: [{ id: "a", text: "Click it." }] }), "Intro");
+  assert.strictEqual(name({ narration: [{ id: "a", text: "Нажмите кнопку.", chapter: "Начало" }] }), "Начало");
 });

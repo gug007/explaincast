@@ -2,6 +2,8 @@
 // card), a narration line can start one with `"chapter": "<name>"`, and the
 // first is at 0:00. YouTube shows them only with at least three, each ten
 // seconds or longer, starting at 0:00; problems come back with the list.
+const { languageOf, wordsFor } = require("./language");
+
 const MIN_MS = 10000;
 const SAME_MS = 2000;
 
@@ -26,7 +28,7 @@ function chapterMarks(timeline, video) {
     if (!near) merged.push({ ...m });
     else if (m.from === "line") Object.assign(near, { name: m.name, from: "line" });
   }
-  const first = narration[0]?.chapter || "Intro";
+  const first = narration[0]?.chapter || wordsFor(languageOf(video)).intro;
   if (!merged.length || merged[0].ms >= SAME_MS) merged.unshift({ ms: 0, name: first, from: "start" });
   else merged[0].ms = 0;
   return merged;
