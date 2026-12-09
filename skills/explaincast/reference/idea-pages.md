@@ -210,6 +210,7 @@ The take waits for `window.ready` before it starts. At the end of every line, it
 - a line that changed nothing on the stage (a line under a card is exempt);
 - text under 15px;
 - text off the stage, or run into the headline;
+- text hidden under another element, such as a card moved over it or a panel drawn later; a drawing over text (an SVG strike or tick) and a window's scrim don't count, and `data-lint-ok` on either one quiets it;
 - a headline that runs into the chapters;
 - a step that threw;
 - a stage left mostly empty;

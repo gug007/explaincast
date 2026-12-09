@@ -322,6 +322,24 @@
     return true;
   };
 
+  // What hides `p`'s text where `hit` is on top of it: the outermost element
+  // there that is not around the text, if it paints over it (a background, an
+  // image). A drawing over text (SVG: a strike, a tick), a window's dimming
+  // scrim, and an element marked data-lint-ok don't hide it.
+  const painted = (n) => {
+    const cs = getComputedStyle(n);
+    return !/^(transparent|rgba\(.*,\s*0\))$/.test(cs.backgroundColor) || cs.backgroundImage !== "none" || /^(IMG|VIDEO|CANVAS)$/.test(n.tagName);
+  };
+  function coverOf(hit, p) {
+    if (!hit || hit === p || p.contains(hit) || hit.contains(p)) return null;
+    let top = hit;
+    while (top.parentElement && !top.parentElement.contains(p)) top = top.parentElement;
+    if (hit.closest("svg, .ui-scrim, [data-lint-ok]") || top.matches(".ui-scrim, [data-lint-ok]")) return null;
+    for (let n = hit; n; n = n === top ? null : n.parentElement) if (painted(n)) return top;
+    return null;
+  }
+  const nameOf = (n) => (n.id ? `#${n.id}` : n.classList.length ? `.${n.classList[0]}` : n.tagName.toLowerCase());
+
   // Everything on the stage that a viewer could tell apart: what shows, where, and what it says.
   function look() {
     const parts = [];
@@ -346,6 +364,7 @@
     const header = [document.querySelector(".headline"), document.querySelector(".chapters")].filter(Boolean).map((n) => n.getBoundingClientRect());
     const overlap = (r, s, pad = 4) => r.left + pad < s.right && s.left + pad < r.right && r.top + pad < s.bottom && s.top + pad < r.bottom;
     const range = document.createRange();
+    const hidden = new Map();
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let t = walker.nextNode(); t; t = walker.nextNode()) {
       const text = t.textContent.trim();
@@ -356,12 +375,22 @@
       const r = p.getBoundingClientRect();
       if (r.right > W + 1 || r.bottom > H + 1 || r.left < -1 || r.top < -1) issues.push(`"${text.slice(0, 40)}" runs off the stage`);
       if (p.closest(".scene") && !p.closest(".screen") && header.some((h) => overlap(r, h, 0))) issues.push(`"${text.slice(0, 40)}" runs into the headline; start a scene's content below ${Math.ceil(Math.max(...header.map((h) => h.bottom)))} points`);
+      if (getComputedStyle(p).pointerEvents !== "none") {
+        range.selectNodeContents(t);
+        const tr = range.getClientRects()[0];
+        const cover = tr && coverOf(document.elementFromPoint(tr.left + tr.width / 2, tr.top + tr.height / 2), p);
+        if (cover) hidden.set(cover, [...(hidden.get(cover) || []), text.slice(0, 40)]);
+      }
       const box = p.closest(".screen") && !p.closest(".newtag") && p.closest(UI_BOX);
       if (box) {
         range.selectNodeContents(t);
         const tr = range.getBoundingClientRect(), br = box.getBoundingClientRect();
         if (tr.right > br.right + 1 || tr.bottom > br.bottom + 1 || tr.left < br.left - 1) issues.push(`"${text.slice(0, 40)}" runs out of its ${box.classList[0]} in #${p.closest(".screen").id}; shorten it or give the box room`);
       }
+    }
+    for (const [cover, texts] of hidden) {
+      const said = texts.slice(0, 2).map((x) => `"${x}"`).join(", ") + (texts.length > 2 ? ` and ${texts.length - 2} more` : "");
+      issues.push(`${said} ${texts.length > 1 ? "are" : "is"} hidden under ${nameOf(cover)}; raise the text (z-index) or move one of them`);
     }
     const boxes = [...document.querySelectorAll(".screen")].filter(shown);
     for (const b of boxes) {
