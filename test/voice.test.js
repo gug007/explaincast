@@ -8,6 +8,9 @@ const { userSettings } = require("../skills/explaincast/scripts/lib/settings");
 const { post } = require("../skills/explaincast/scripts/lib/openai");
 const { wav } = require("../skills/explaincast/scripts/lib/local");
 
+// A day before OpenAI's speech endpoint stops working.
+const BEFORE = "2026-12-10";
+
 const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test("mapLimit keeps the items' order and runs no more than its limit at once", async () => {
@@ -84,7 +87,7 @@ test("post gives up after three tries and returns the last reply", async (t) => 
 function tmpVoice(t) {
   const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
   t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
-  return makeVoice({ audioDir, voice: "marin", style: "plain" });
+  return makeVoice({ audioDir, voice: "marin", style: "plain", today: BEFORE });
 }
 
 test("a dry run estimates every unspoken line, in the narration's order", async (t) => {
@@ -111,7 +114,7 @@ test("two lines with one id stop the run before anything is voiced", async (t) =
 });
 
 const who = (opts) => {
-  const { engine, voice, kept } = narratorOf({ env: {}, settings: {}, ...opts });
+  const { engine, voice, kept } = narratorOf({ env: {}, settings: {}, today: BEFORE, ...opts });
   return [engine.name, voice, !!kept];
 };
 
@@ -171,7 +174,7 @@ test("the local voice stops at a line it cannot say, before anything is voiced",
   const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
   t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
   const voice = makeVoice({ audioDir, env: {}, settings: {} });
-  assert.deepStrictEqual(voice.narrator, { engine: "local", voice: "af_heart", kept: false });
+  assert.deepStrictEqual(voice.narrator, { engine: "local", model: "kokoro-82m", voice: "af_heart", kept: false });
   await assert.rejects(voice.prepare([{ id: "a", text: "Open the café menu." }, { id: "b", text: "Всё готово." }], { dry: true }), /line "b": the local voice speaks English only/);
   const lines = await voice.prepare([{ id: "a", text: "Open the café menu." }], { dry: true });
   assert.strictEqual(lines[0].ms, 4 * 370 + 500);
@@ -204,14 +207,14 @@ test("the cloud voice speaks a line through OpenAI once, and keeps its clip, sta
   const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it", start: 0.2, end: 0.3 }, { word: "now.", start: 0.3, end: 0.5 }];
   const { audioDir, calls } = cloudVoice(t, heard);
   const narration = [{ id: "a", text: "Save *it* now." }];
-  const voice = makeVoice({ audioDir, voice: "openai", style: "plain", env: {} });
-  assert.deepStrictEqual(voice.narrator, { engine: "openai", voice: "marin", kept: false });
+  const voice = makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  assert.deepStrictEqual(voice.narrator, { engine: "openai", model: "gpt-4o-mini-tts", voice: "marin", kept: false });
   const [line] = await voice.prepare(narration);
   assert.deepStrictEqual([line.ms, line.words], [500, heard]);
   assert.deepStrictEqual(calls.map((c) => c.url), ["https://api.openai.com/v1/audio/speech", "https://api.openai.com/v1/audio/transcriptions"]);
   assert.deepStrictEqual(calls[0], { url: calls[0].url, auth: "Bearer sk-test", body: { model: "gpt-4o-mini-tts", voice: "marin", input: "Save it now.", instructions: "plain", response_format: "wav" } });
   assert.strictEqual(fs.readFileSync(path.join(audioDir, "a.txt"), "utf8"), "gpt-4o-mini-tts/marin\nplain\nSave it now.");
-  await makeVoice({ audioDir, style: "plain", env: {}, settings: {} }).prepare(narration);
+  await makeVoice({ audioDir, style: "plain", env: {}, settings: {}, today: BEFORE }).prepare(narration);
   assert.strictEqual(calls.length, 2);
 });
 
@@ -225,7 +228,7 @@ test("the transcriber is given the line's names, as written", () => {
 test("a word said as pronounce asks, and written as written, is no reason to speak a line again", async (t) => {
   const heard = ["Open", "LPM", "and", "ask", "Claude."].map((word, i) => ({ word, start: i * 0.2, end: i * 0.2 + 0.15 }));
   const { audioDir, calls } = cloudVoice(t, heard);
-  const voice = makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, pronounce: { lpm: "l p m" } });
+  const voice = makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, pronounce: { lpm: "l p m" }, today: BEFORE });
   const [line] = await voice.prepare([{ id: "a", text: "Open lpm and ask Claude." }]);
   assert.deepStrictEqual(line.words, heard);
   assert.strictEqual(calls.length, 2, "spoken once");

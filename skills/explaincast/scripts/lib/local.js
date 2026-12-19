@@ -171,6 +171,7 @@ module.exports = {
   speak,
   transcribe,
   cannotSay,
+  installed,
   setup,
   release,
   chunks,

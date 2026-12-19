@@ -1,27 +1,16 @@
 // Narration clips: one clip per line from the video's narrator (the local
-// voice, or OpenAI's), cached by model, voice, style and text, with word
-// onsets so a beat can land an action on a spoken word (and a caption can
-// light the word up).
+// voice, or one of OpenAI's or Google's), cached by model, voice, style and
+// text, with word onsets so a beat can land an action on a spoken word (and a
+// caption can light the word up).
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { alignWords, heardTable } = require("./words");
 const { userSettings } = require("./settings");
-const local = require("./local");
-const openai = require("./openai");
+const { parseVoice, engineOfModel } = require("./narrators");
+const { findModel, isRetired, localDate } = require("./models");
 
-const ENGINES = { local, openai, cloud: openai };
 const SILENT_MS = 3000;
-
-// video.json "voice": an engine ("local", "openai"), one of its voices
-// ("af_heart", "marin"), or both ("openai/cedar").
-function parseVoice(setting) {
-  const [first, name, ...rest] = String(setting).trim().split("/");
-  const engine = Object.hasOwn(ENGINES, first) ? ENGINES[first] : null;
-  if (engine && !rest.length) return { engine, voice: name || engine.voice };
-  if (name != null) throw new Error(`"voice" is "local", "openai", a voice's name, or both as in "openai/cedar" (got "${setting}")`);
-  return { engine: local.hasVoice(first) ? local : openai, voice: first };
-}
 
 // Who spoke the clips already in `audioDir`, from their stamps.
 function spokenBy(audioDir) {
@@ -33,7 +22,7 @@ function spokenBy(audioDir) {
   }
   for (const f of stamps) {
     const [model, voice] = fs.readFileSync(path.join(audioDir, f), "utf8").split("\n")[0].split("@")[0].split("/");
-    const engine = [local, openai].find((e) => e.model === model);
+    const engine = engineOfModel(model);
     if (engine && voice) return { engine, voice };
   }
   return null;
@@ -44,10 +33,11 @@ function spokenBy(audioDir) {
 // can't; else the user's settings.json, read on every run so a change reaches
 // agents already running; else EXPLAINCAST_VOICE, which a running agent keeps
 // from when it started; else the local voice. `respeak` voices every line
-// again, so it lets go of the clips' narrator.
-function narratorOf({ voice, audioDir, respeak = false, env = process.env, settings } = {}) {
-  if (voice) return parseVoice(voice);
-  const usual = parseVoice((settings ?? userSettings()).voice || env.EXPLAINCAST_VOICE || "local");
+// again, so it lets go of the clips' narrator. `today` (YYYY-MM-DD) says which
+// models still work.
+function narratorOf({ voice, audioDir, respeak = false, env = process.env, settings, today = localDate() } = {}) {
+  if (voice) return parseVoice(voice, today);
+  const usual = parseVoice((settings ?? userSettings()).voice || env.EXPLAINCAST_VOICE || "local", today);
   const clips = !respeak && audioDir ? spokenBy(audioDir) : null;
   const kept = clips && (clips.engine !== usual.engine || clips.voice !== usual.voice);
   return kept ? { ...clips, kept: true } : usual;
@@ -113,8 +103,8 @@ function namesIn(text, pronounce) {
 
 // `tempo` speeds a clip up after it is spoken (pitch kept), before its words
 // are timed, so the onsets match what plays.
-function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, env, settings }) {
-  const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings });
+function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, env, settings, today = localDate() }) {
+  const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings, today });
   const { engine, voice } = narrator;
   const style = engine.styled ? styled : "";
   const spoken = speaker(pronounce);
@@ -157,6 +147,10 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     }
     if (cachedOnly) {
       throw new Error(`audio ${line.id}: the line has no clip for its current text; a re-cut never speaks. Run --speak-only to voice it, then --mux-only again, which checks the new clip still fits the take; or put the old text back`);
+    }
+    const model = findModel(engine.model);
+    if (model && isRetired(model, today)) {
+      throw new Error(`audio ${line.id}: this video's clips were spoken by ${model.id}, which stopped working on ${model.retires}, so a changed line can't be spoken in the same voice. Run again with --respeak to voice every line with the current narrator`);
     }
     fs.rmSync(path.join(audioDir, `${line.id}.words.json`), { force: true });
     const clip = await engine.speak(spoken(line.text), { voice, style, label: `tts ${line.id}` });
@@ -235,7 +229,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     });
   }
 
-  return { prepare, narrator: { engine: engine.name, voice, kept: !!narrator.kept }, release: async () => engine.release?.() };
+  return { prepare, narrator: { engine: engine.name, model: engine.model, voice, kept: !!narrator.kept }, release: async () => engine.release?.() };
 }
 
-module.exports = { makeVoice, narratorOf, speaker, namesIn, mapLimit };
+module.exports = { makeVoice, narratorOf, parseVoice, speaker, namesIn, mapLimit };

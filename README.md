@@ -59,6 +59,17 @@ The same file can hold the words you want said or heard your way in every video,
 
 `voice` also takes a voice's name: `af_heart` (the local default), `am_michael`, `bf_emma` or another English [Kokoro voice](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) for the local one, and `marin` (the default) or `cedar` for OpenAI's. A video already voiced keeps its voice until you name another.
 
+The cloud voice can also be another of OpenAI's or Google's speech models, named `<provider>:<model>/<voice>`:
+
+| Provider | Models | Example |
+| --- | --- | --- |
+| OpenAI, speech | `gpt-4o-mini-tts` (what `openai` means), `tts-1-hd`, `tts-1`. OpenAI turns these off on January 6, 2027; from then on they speak with `gpt-realtime-2.1-mini` | `openai:tts-1-hd/nova` |
+| OpenAI, realtime | `gpt-realtime-2.1-mini`, `gpt-realtime-2.1` | `openai:gpt-realtime-2.1/cedar` |
+| Google, Gemini | `gemini-3.8-flash-tts` (what `google` means), `gemini-3.8-flash-lite-tts`, `gemini-3.1-flash-tts-preview`, with voices like `Kore`, `Puck` or `Charon` | `google:gemini-3.8-flash-tts/Kore` |
+| Google Cloud Text-to-Speech | `google-chirp3-hd`, `google-studio`, `google-neural2`, `google-wavenet`, `google-standard`, `google-chirp-hd`, `google-polyglot`, with the voice's full name | `google:google-neural2/de-DE-Neural2-B` |
+
+A Gemini voice needs a Gemini key from [Google AI Studio](https://aistudio.google.com/apikey), saved as below under `-a gemini` (or `GEMINI_API_KEY`). A Cloud voice needs a [Google Cloud API key](https://console.cloud.google.com/apis/credentials) on a project with the Cloud Text-to-Speech API and billing turned on, under `-a google-cloud` (or `GOOGLE_CLOUD_API_KEY`). Google gives no word timings, so a Google voice's words are timed by OpenAI's Whisper when you have an OpenAI key, and otherwise by the local voice's, which hears English only. In lpm, pick the voice and add the keys in its Video settings window.
+
 ### Set up your OpenAI key
 
 Only the cloud voice needs this. Its speech and word timing come from OpenAI, on your own API key. You do this once.
@@ -129,7 +140,7 @@ Every video, client ones included, uses explaincast's own look by default: a war
 
 ## Good to know
 
-- **The cloud voice sends your narration to OpenAI**, for speech and transcription, on your own key. Check before narrating anything confidential with it. The local voice sends nothing, and the recording stays on your Mac with either.
+- **The cloud voice sends your narration to OpenAI or Google**, for speech, and to OpenAI for transcription when you have an OpenAI key, on your own keys. Check before narrating anything confidential with it. The local voice sends nothing, and the recording stays on your Mac with either.
 - **Nothing is blurred.** The checks flag your own account details, email addresses and any terms you list in `hide`, but they know no other names. For client work, record demo or staging data, or have a web video answer the app's requests with saved data (`mock` in [reference/beats.md](skills/explaincast/reference/beats.md)).
 - **Music:** public videos use "Vastness" by Andrew Ev from [Mixkit](https://mixkit.co/license/#musicFree), free for use in videos. Mixkit's terms forbid redistributing the file, so it isn't in this repo: the first public video downloads it. Set `"music": false` in `video.json` to go without.
 

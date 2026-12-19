@@ -12,7 +12,7 @@ const { helper } = require("./helpers");
 const { audienceOf } = require("./audience");
 const { narratorOf } = require("./voice");
 const local = require("./local");
-const openai = require("./openai");
+const { keySteps, hasKey } = require("./keys");
 
 const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 let cli;
@@ -79,6 +79,8 @@ async function music() {
   }
 }
 
+const A_KEY = { openai: "an OpenAI API key", gemini: "a Gemini API key", "google-cloud": "a Google Cloud API key" };
+
 async function voice() {
   if (!audio || muxOnly) return;
   let narrator;
@@ -87,14 +89,16 @@ async function voice() {
   } catch (e) {
     return missing.push(video.voice ? `video.json ${e.message}` : e.message);
   }
-  if (narrator.engine === openai) {
-    if (!openai.hasKey()) missing.push(`an OpenAI API key, for the cloud voice (or "voice": "local" in video.json, which needs none):\n${openai.KEY_STEPS}`);
-    return;
+  const { engine } = narrator;
+  if (engine.key && !hasKey(engine.key)) {
+    missing.push(`${A_KEY[engine.key]}, for the cloud voice ${engine.model} (or "voice": "local" in video.json, which needs none):\n${keySteps(engine.key)}`);
   }
+  if (engine !== local && (engine.key === "openai" || hasKey("openai"))) return;
   try {
     done.push(...(await local.setup((m) => console.log(`preflight: ${m}`))));
+    if (engine !== local) notes.push("the Google voice's words are timed on this Mac by the local voice's Whisper, which hears English only; an OpenAI API key times them in any language");
   } catch (e) {
-    missing.push(`the local voice: ${e.message}`);
+    missing.push(engine === local ? `the local voice: ${e.message}` : `an OpenAI API key or the local voice, to time the Google voice's words: the local voice couldn't be set up (${e.message})\n${keySteps("openai")}`);
   }
 }
 
