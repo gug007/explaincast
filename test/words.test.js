@@ -187,6 +187,16 @@ test("a Russian or Ukrainian year or ordinal matches its digits", () => {
   assert.deepStrictEqual(untimed("Это двадцать первый запуск.", heard("Это 21-й запуск")), []);
 });
 
+test("only a number's ending goes after its hyphen, not a word of its own", () => {
+  assert.deepStrictEqual(norm("MP4-файл"), ["mp4", ...norm("файл")]);
+  assert.deepStrictEqual(norm("GPT-4-чат"), ["gpt", "four", "чат"]);
+  assert.deepStrictEqual(norm("9-мая"), ["nine", "мая"]);
+  assert.strictEqual(findPhrase(norm("Скачайте MP4-файл сейчас."), norm("файл")), 2);
+  for (const t of ["5-й", "5-го", "5-ти", "5-ый", "5-та", "5-тої", "5-тий", "5-ём", "5–й", "5-й".normalize("NFD")]) assert.deepStrictEqual(norm(t), ["five"], t);
+  assert.deepStrictEqual(norm("90-х"), ["ninety"]);
+  assert.deepStrictEqual(norm("2-га"), ["two"]);
+});
+
 test("Russian and Ukrainian percent words and split thousands still count as said", () => {
   assert.deepStrictEqual(untimed("Готово на 50%.", heard("Готово на 50 процентов")), []);
   assert.deepStrictEqual(untimed("Готово на 50%.", heard("Готово на 50 відсотків")), []);
@@ -208,6 +218,19 @@ test("a number word the transcript splits at its apostrophe still reads as the n
   assert.deepStrictEqual(untimed("З першого по 5-й день тижня.", heard("З першого по п ятий день тижня")), []);
   assert.deepStrictEqual(untimed("Ще 90 днів.", heard("Ще дев яносто днів")), []);
   assert.deepStrictEqual(untimed("Потім 5 днів, з першого.", heard("Потім п ять днів з першого")), []);
+});
+
+test("each word of a number split at its apostrophes is timed where it is said", () => {
+  const { all, times } = alignWords("П'ятсот п'ятдесят днів.", heard("П ятсот п ятдесят днів"));
+  assert.deepStrictEqual(all, ["пятсот", "пятдесят", "днів"]);
+  assert.deepStrictEqual(times, [0, 600, 1200]);
+  const [gap] = transcriptGaps("Крок шостий готовий.", heard("Крок п ятий готовий"));
+  assert.strictEqual(gap.heard, "Крок [п ятий] готовий", "a report shows both halves");
+});
+
+test("two words that only spell a number together are not one", () => {
+  assert.deepStrictEqual(untimed("Видно о дно річки.", heard("Видно 1 річки")), ["о", "дно"]);
+  assert.deepStrictEqual(untimed("Є друг і брат.", heard("Є 2 брат")), ["друг", "і"]);
 });
 
 test("digits with a scale word after them are one number", () => {

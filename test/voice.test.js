@@ -243,3 +243,10 @@ test("pronounce matches a whole word in any script, and only a whole word", () =
   assert.strictEqual(say("Write C++ code."), "Write C plus plus code.");
   assert.strictEqual(namesIn("Откройте замок.", { замок: "за́мок" }), "замок");
 });
+
+test("a pronounce entry that starts or ends with a symbol matches inside a word there", () => {
+  const say = speaker({ ".js": " JS", ".NET": " dot net", "C++": "C plus plus" });
+  assert.strictEqual(say("Run it in Node.js, or ASP.NET."), "Run it in Node JS, or ASP dot net.");
+  assert.strictEqual(say("Not a .json file, nor C++17."), "Not a .json file, nor C plus plus17.");
+  assert.strictEqual(namesIn("then run node.js", { ".js": " JS" }), "node.js, .js");
+});
