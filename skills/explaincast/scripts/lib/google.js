@@ -85,6 +85,8 @@ const shared = (model) => ({
   styled: model.styled,
   transcribe,
   cannotSay: (text) => cannotSay(text),
+  // Who else gets a line (an account in keys.js), besides the voice itself.
+  alsoSendsTo: () => (timer() === "openai" ? ["openai"] : []),
   release: () => local.release(),
 });
 

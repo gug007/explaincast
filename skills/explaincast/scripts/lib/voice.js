@@ -5,7 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { alignWords, heardTable, mentions } = require("./words");
+const { alignWords, heardTable, hideTerms, mentions } = require("./words");
 const { userSettings } = require("./settings");
 const { parseVoice, engineOfModel } = require("./narrators");
 const { findModel, isRetired, localDate } = require("./models");
@@ -14,13 +14,11 @@ const { KEYS } = require("./keys");
 const SILENT_MS = 3000;
 
 // Where a cloud voice sends a line: the provider whose API key it speaks
-// with, and OpenAI too when OpenAI's Whisper times a Google voice's words.
-// null for the local voice, which needs no key and sends nothing.
+// with, and any other its engine names. null for the local voice, which needs
+// no key and sends nothing.
 function sendsTo(engine) {
   if (!engine.key) return null;
-  const to = [KEYS[engine.key].name];
-  if (engine.name === "google" && require("./google").timer() === "openai") to.push("OpenAI");
-  return to.join(" and ");
+  return [engine.key, ...(engine.alsoSendsTo?.() ?? [])].map((account) => KEYS[account].name).join(" and ");
 }
 
 // Who spoke the clips already in `audioDir`, from their stamps.
@@ -133,36 +131,34 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   fs.mkdirSync(audioDir, { recursive: true });
   const head = tempo === 1 ? `${engine.model}/${voice}` : `${engine.model}/${voice}@${tempo}`;
 
-  // A clip already spoken for this text stays as it is even after the default
-  // style changes: a re-spoken line has a different length and would desync
-  // the recorded take. `respeak` re-speaks every line (and needs a new take).
-  function keepsSpokenClip(stampText, key) {
-    if (stampText === key || respeak) return stampText === key;
-    const [had, , ...hadText] = stampText.split("\n");
-    const [want, , ...wantText] = key.split("\n");
-    return had === want && hadText.join("\n") === wantText.join("\n");
-  }
+  // A line's clip, the stamp beside it, and what the stamp says when the clip
+  // was spoken for this very text in this style.
+  const clipOf = (line) => ({
+    wav: path.join(audioDir, `${line.id}.wav`),
+    stamp: path.join(audioDir, `${line.id}.txt`),
+    key: `${head}\n${style}\n${spoken(line.text)}`,
+  });
+  const withoutStyle = (stampText) => stampText.split("\n").filter((_, i) => i !== 1).join("\n");
 
   // Whether the clip on disk does for `line`: "same" when it was spoken for
-  // this text, "style" when only the default style changed since, else null.
+  // this text, "style" when only the default style changed since (a re-spoken
+  // line has a different length and would desync the recorded take), else null.
   // `respeak` speaks even a line whose clip is for this very text, unless the
   // voice would only say it the same way again; a re-cut (`cachedOnly`) never
   // speaks.
   function onDisk(line, cachedOnly = false) {
-    const wav = path.join(audioDir, `${line.id}.wav`);
-    const stamp = path.join(audioDir, `${line.id}.txt`);
-    if ((respeak && engine.respeaks && !cachedOnly) || !fs.existsSync(wav) || !fs.existsSync(stamp)) return null;
+    if (respeak && engine.respeaks && !cachedOnly) return null;
+    const { wav, stamp, key } = clipOf(line);
+    if (!fs.existsSync(wav) || !fs.existsSync(stamp)) return null;
     const had = fs.readFileSync(stamp, "utf8");
-    const key = `${head}\n${style}\n${spoken(line.text)}`;
-    return had === key ? "same" : keepsSpokenClip(had, key) ? "style" : null;
+    if (had === key) return "same";
+    return !respeak && withoutStyle(had) === withoutStyle(key) ? "style" : null;
   }
 
   // `cachedOnly` (a re-cut) never speaks: a line whose clip no longer
   // matches its text stops the run, since the new clip changes the timing.
   async function tts(line, { fresh = false, cachedOnly = false } = {}) {
-    const wav = path.join(audioDir, `${line.id}.wav`);
-    const stamp = path.join(audioDir, `${line.id}.txt`);
-    const key = `${head}\n${style}\n${spoken(line.text)}`;
+    const { wav, stamp, key } = clipOf(line);
     const kept = !fresh && onDisk(line, cachedOnly);
     if (kept === "style") console.log(`audio ${line.id}: keeping the clip spoken with the previous style (--respeak to re-speak)`);
     if (kept) return { wav, cached: true };
@@ -227,10 +223,10 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   // What a cloud voice is about to be sent: the text of every line it speaks,
   // as written and as said, and the style with each. A "hide" term there stops
   // the run before anything leaves this Mac; else it says how much goes.
-  const terms = Array.isArray(hide) ? hide.filter((t) => typeof t === "string" && t.trim()) : [];
   function beforeSending(lines, to) {
     const outgoing = lines.filter((l) => !onDisk(l));
     if (!outgoing.length) return;
+    const terms = hideTerms(hide);
     const found = (text) => terms.filter((t) => mentions(text, t));
     const leaks = [
       ...outgoing.flatMap((l) => found(`${l.text} ${spoken(l.text)}`).map((t) => `line "${l.id}": "${t}"`)),
@@ -245,8 +241,8 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
 
   // A dry run uses the real length of a line that has been spoken as it stands.
   function hasClip(line) {
-    const stamp = path.join(audioDir, `${line.id}.txt`);
-    return fs.existsSync(stamp) && fs.existsSync(path.join(audioDir, `${line.id}.words.json`)) && fs.readFileSync(stamp, "utf8") === `${head}\n${style}\n${spoken(line.text)}`;
+    const { stamp, key } = clipOf(line);
+    return fs.existsSync(stamp) && fs.existsSync(path.join(audioDir, `${line.id}.words.json`)) && fs.readFileSync(stamp, "utf8") === key;
   }
 
   // Every narration line as it will play, in order: a spoken clip with its

@@ -240,15 +240,7 @@ test("a changed line in a video spoken by a model that has stopped working asks 
 test("a hide term stops each of the four cloud voices before anything is sent, and says where it would go", async (t) => {
   withEnv(t, { OPENAI_API_KEY: "sk-test", GEMINI_API_KEY: "gm-test", GOOGLE_CLOUD_API_KEY: "gc-test" });
   const { audioDir, calls } = stubCloud(t, HEARD, () => new Response(CLIP));
-  const sockets = [];
-  const realSocket = global.WebSocket;
-  global.WebSocket = class {
-    constructor(url) {
-      sockets.push(url);
-      throw new Error("no socket in this test");
-    }
-  };
-  t.after(() => (global.WebSocket = realSocket));
+  const socket = t.mock.method(global, "WebSocket", () => assert.fail("no socket in this test"));
   const kinds = {
     openai: "OpenAI",
     "openai:gpt-realtime-2.1/cedar": "OpenAI",
@@ -259,7 +251,7 @@ test("a hide term stops each of the four cloud voices before anything is sent, a
     const voice = makeVoice({ audioDir, voice: setting, style: "plain", env: {}, today: BEFORE, hide: ["Acme"] });
     await assert.rejects(voice.prepare([{ id: "a", text: "Open Acme now." }]), new RegExp(`^Error: nothing was sent to ${to}: [\\s\\S]*line "a": "Acme"`), setting);
   }
-  assert.deepStrictEqual({ requests: calls.length, sockets: sockets.length }, { requests: 0, sockets: 0 });
+  assert.deepStrictEqual({ requests: calls.length, sockets: socket.mock.callCount() }, { requests: 0, sockets: 0 });
 });
 
 test("the local voice sends nothing, so a hide term in a line doesn't stop it", async (t) => {

@@ -3,7 +3,7 @@
 // surface minutes into a take.
 const fs = require("fs");
 const path = require("path");
-const { norm, findPhrase, mentions } = require("./words");
+const { norm, findPhrase, hideTerms, mentions } = require("./words");
 const { audienceOf } = require("./audience");
 const { lookProblems } = require("./look");
 const { fixtureProblems } = require("./fixtures");
@@ -149,8 +149,9 @@ function checkVideo(video, beats, { dir = null } = {}) {
       warnings.push(`the last line should be silent ({ "id": "outro", "ms": 3200 }) with s.card(${JSON.stringify(video.brand)}, { hold: true })`);
     }
   }
-  for (const term of Array.isArray(video.hide) ? video.hide.filter((t) => typeof t === "string" && t.trim()) : []) {
-    const where = [...(video.title && mentions(video.title, term) ? ["the title"] : []), ...narration.filter((l) => l.text && mentions(l.text, term)).map((l) => `line "${l.id}"`)];
+  for (const term of hideTerms(video.hide)) {
+    const where = narration.filter((l) => l.text && mentions(l.text, term)).map((l) => `line "${l.id}"`);
+    if (video.title && mentions(video.title, term)) where.unshift("the title");
     if (where.length) warnings.push(`"${term}" (video.json hide) is in ${where.join(", ")}: the cards show the title, and the captions and transcript.txt the narration, so it would be in the video`);
   }
   if (youtubeTodo(video)) warnings.push('video.json "youtube" still has TODO placeholders');

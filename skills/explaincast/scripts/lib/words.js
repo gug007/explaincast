@@ -310,12 +310,16 @@ function onsets(text, words, lineMs) {
 }
 
 // Where the words of `want` first occur, in order, inside `all`; -1 if not.
-function findPhrase(all, want, from = 0) {
+// `fits` says whether a word of `all` does for the one at `k` of `want`.
+function findPhrase(all, want, from = 0, fits = (w, k) => w === want[k]) {
   for (let i = from; i + want.length <= all.length; i++) {
-    if (want.every((w, k) => all[i + k] === w)) return i;
+    if (want.every((_, k) => fits(all[i + k], k))) return i;
   }
   return -1;
 }
+
+// The terms video.json "hide" lists.
+const hideTerms = (hide) => (Array.isArray(hide) ? hide.filter((t) => typeof t === "string" && t.trim()) : []);
 
 // Whether `text` names `term` (video.json "hide"), however either is
 // written: the term's words in a row, the last one in its other forms too.
@@ -325,15 +329,12 @@ function findPhrase(all, want, from = 0) {
 // "колеса", "Мария" in "Марию").
 const CYRILLIC_WORD = /^\p{Script=Cyrillic}+$/u;
 function mentions(text, term) {
-  const all = norm(text);
-  const want = norm(String(term));
+  const want = norm(term);
   if (!want.length) return false;
-  const last = want.length - 1;
-  const stem = CYRILLIC_WORD.test(want[last]) ? want[last].replace(/[аяоеыиуюьіє]$/u, "") : null;
-  const forms = [want[last], `${want[last]}s`, `${want[last]}es`];
-  const fits = (w, k) => (k < last ? w === want[k] : stem ? w === want[k] || (stem.length >= 4 && w.startsWith(stem)) : forms.includes(w));
-  for (let i = 0; i + want.length <= all.length; i++) if (want.every((_, k) => fits(all[i + k], k))) return true;
-  return false;
+  const last = want.at(-1);
+  const stem = CYRILLIC_WORD.test(last) && last.replace(/[аяоеыиуюьіє]$/u, "");
+  const isLast = (w) => w === last || (stem ? stem.length >= 4 && w.startsWith(stem) : w === `${last}s` || w === `${last}es`);
+  return findPhrase(norm(text), want, 0, (w, k) => (k === want.length - 1 ? isLast(w) : w === want[k])) >= 0;
 }
 
 // The narration clock a stage keeps: which line is playing, when it started,
@@ -470,4 +471,4 @@ class Timing {
   }
 }
 
-module.exports = { sleep, norm, alignWords, transcriptGaps, onsets, findPhrase, mentions, setHeard, heardTable, Timing };
+module.exports = { sleep, norm, alignWords, transcriptGaps, onsets, findPhrase, hideTerms, mentions, setHeard, heardTable, Timing };
