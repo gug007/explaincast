@@ -168,6 +168,78 @@ test("a heard entry written for how a word is said stands for the word as writte
   assert.deepStrictEqual([...both.as.get("daniel")], ["daniil"], "one word heard for one written, once");
 });
 
+test("a Russian or Ukrainian number matches by its value, in digits or in words, in any case", () => {
+  assert.deepStrictEqual(untimed("Через 55 секунд появится отчёт.", heard("Через пятьдесят пять секунд появится отчёт")), []);
+  assert.deepStrictEqual(untimed("Через пятьдесят пять секунд появится отчёт.", heard("Через 55 секунд появится отчёт")), []);
+  assert.deepStrictEqual(untimed("Не больше пятидесяти пяти минут.", heard("Не больше 55 минут")), []);
+  assert.deepStrictEqual(untimed("За 55 секунд з'явиться звіт.", heard("За п'ятдесят п'ять секунд з'явиться звіт")), []);
+  assert.deepStrictEqual(untimed("Осталось двести пятьдесят мест.", heard("Осталось 250 мест")), []);
+  assert.deepStrictEqual(untimed("Это тысяча двести строк.", heard("Это 1200 строк")), []);
+  assert.deepStrictEqual(untimed("Сто тысяч просмотров.", heard("100000 просмотров")), []);
+});
+
+test("a Russian or Ukrainian year or ordinal matches its digits", () => {
+  assert.deepStrictEqual(untimed("Это было в 2026 году, 3 клика.", heard("Это было в две тысячи двадцать шестом году три клика")), []);
+  assert.deepStrictEqual(untimed("Це було у 2026 році, три кліки.", heard("Це було у дві тисячі двадцять шостому році 3 кліки")), []);
+  assert.deepStrictEqual(untimed("На 5-м шаге всё готово.", heard("На пятом шаге всё готово")), []);
+  assert.deepStrictEqual(untimed("Другий крок простий.", heard("2-й крок простий")), []);
+  assert.deepStrictEqual(untimed("Третья вкладка справа.", heard("3-я вкладка справа")), []);
+  assert.deepStrictEqual(untimed("Это двадцать первый запуск.", heard("Это 21-й запуск")), []);
+});
+
+test("only a number's ending goes after its hyphen, not a word of its own", () => {
+  assert.deepStrictEqual(norm("MP4-файл"), ["mp4", ...norm("файл")]);
+  assert.deepStrictEqual(norm("GPT-4-чат"), ["gpt", "four", "чат"]);
+  assert.deepStrictEqual(norm("9-мая"), ["nine", "мая"]);
+  assert.strictEqual(findPhrase(norm("Скачайте MP4-файл сейчас."), norm("файл")), 2);
+  for (const t of ["5-й", "5-го", "5-ти", "5-ый", "5-та", "5-тої", "5-тий", "5-ём", "5–й", "5-й".normalize("NFD")]) assert.deepStrictEqual(norm(t), ["five"], t);
+  assert.deepStrictEqual(norm("90-х"), ["ninety"]);
+  assert.deepStrictEqual(norm("2-га"), ["two"]);
+});
+
+test("Russian and Ukrainian percent words and split thousands still count as said", () => {
+  assert.deepStrictEqual(untimed("Готово на 50%.", heard("Готово на 50 процентов")), []);
+  assert.deepStrictEqual(untimed("Готово на 50%.", heard("Готово на 50 відсотків")), []);
+  assert.deepStrictEqual(untimed("Первые 1 500 знаков видны.", heard("Первые 1500 знаков видны")), []);
+  assert.deepStrictEqual(untimed("Уже 10 000 установок.", heard("Уже 10000 установок")), []);
+  // Separate numbers stay separate: a countdown is three numbers, not three hundred twenty-one.
+  assert.deepStrictEqual(untimed("Три, два, один, старт.", heard("3 2 1 старт")), []);
+  assert.deepStrictEqual(norm("5-й"), ["five"]);
+});
+
+test("every Ukrainian apostrophe reads alike: ʼ, ’ and '", () => {
+  assert.deepStrictEqual(norm("зʼявиться"), norm("з'явиться"));
+  assert.deepStrictEqual(norm("з’явиться"), norm("з'явиться"));
+  assert.deepStrictEqual(untimed("Кнопка зʼявиться за пʼять секунд.", heard("Кнопка з'явиться за 5 секунд")), []);
+});
+
+test("a number word the transcript splits at its apostrophe still reads as the number", () => {
+  // Whisper gives "п'ятий" as two words, "п" and "ятий" (seen live).
+  assert.deepStrictEqual(untimed("З першого по 5-й день тижня.", heard("З першого по п ятий день тижня")), []);
+  assert.deepStrictEqual(untimed("Ще 90 днів.", heard("Ще дев яносто днів")), []);
+  assert.deepStrictEqual(untimed("Потім 5 днів, з першого.", heard("Потім п ять днів з першого")), []);
+});
+
+test("each word of a number split at its apostrophes is timed where it is said", () => {
+  const { all, times } = alignWords("П'ятсот п'ятдесят днів.", heard("П ятсот п ятдесят днів"));
+  assert.deepStrictEqual(all, ["пятсот", "пятдесят", "днів"]);
+  assert.deepStrictEqual(times, [0, 600, 1200]);
+  const [gap] = transcriptGaps("Крок шостий готовий.", heard("Крок п ятий готовий"));
+  assert.strictEqual(gap.heard, "Крок [п ятий] готовий", "a report shows both halves");
+});
+
+test("two words that only spell a number together are not one", () => {
+  assert.deepStrictEqual(untimed("Видно о дно річки.", heard("Видно 1 річки")), ["о", "дно"]);
+  assert.deepStrictEqual(untimed("Є друг і брат.", heard("Є 2 брат")), ["друг", "і"]);
+});
+
+test("digits with a scale word after them are one number", () => {
+  assert.deepStrictEqual(untimed("Якщо сума більша за 10 000 гривень.", heard("Якщо сума більша за 10 тисяч гривень")), []);
+  assert.deepStrictEqual(untimed("Больше 10 тысяч рублей.", heard("Больше 10000 рублей")), []);
+  assert.deepStrictEqual(untimed("About 10 thousand users.", heard("About 10,000 users")), []);
+  assert.deepStrictEqual(untimed("We had 3,000 users.", heard("We had 3 thousand users")), []);
+});
+
 test("a currency the transcript writes as a sign is no gap in the report, but a skipped word still is", () => {
   const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
   assert.deepStrictEqual(transcriptGaps("Цена 34 доллара в месяц.", said("Цена $34 в месяц.")), []);

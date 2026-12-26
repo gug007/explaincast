@@ -3,7 +3,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { makeVoice, narratorOf, namesIn, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
+const { makeVoice, narratorOf, namesIn, speaker, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
 const { userSettings } = require("../skills/explaincast/scripts/lib/settings");
 const { post } = require("../skills/explaincast/scripts/lib/openai");
 const { wav } = require("../skills/explaincast/scripts/lib/local");
@@ -233,6 +233,22 @@ test("a word said as pronounce asks, and written as written, is no reason to spe
   assert.deepStrictEqual(line.words, heard);
   assert.strictEqual(calls.length, 2, "spoken once");
   assert.strictEqual(calls[1].prompt, "Claude, lpm");
+});
+
+test("pronounce matches a whole word in any script, and only a whole word", () => {
+  const say = speaker({ замок: "за́мок", мука: "му́ка", nginx: "engine x", "C++": "C plus plus" });
+  assert.strictEqual(say("Открой замок, потом *мука*."), "Открой за́мок, потом му́ка.");
+  assert.strictEqual(say("Замочек и замоки не трогаем, мукой тоже."), "Замочек и замоки не трогаем, мукой тоже.");
+  assert.strictEqual(say("Run nginx's config, not nginxy."), "Run engine x's config, not nginxy.");
+  assert.strictEqual(say("Write C++ code."), "Write C plus plus code.");
+  assert.strictEqual(namesIn("Откройте замок.", { замок: "за́мок" }), "замок");
+});
+
+test("a pronounce entry that starts or ends with a symbol matches inside a word there", () => {
+  const say = speaker({ ".js": " JS", ".NET": " dot net", "C++": "C plus plus" });
+  assert.strictEqual(say("Run it in Node.js, or ASP.NET."), "Run it in Node JS, or ASP dot net.");
+  assert.strictEqual(say("Not a .json file, nor C++17."), "Not a .json file, nor C plus plus17.");
+  assert.strictEqual(namesIn("then run node.js", { ".js": " JS" }), "node.js, .js");
 });
 
 test("--respeak speaks again a line whose text is unchanged, and a re-cut still never speaks", async (t) => {
