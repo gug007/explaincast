@@ -36,7 +36,7 @@ A video keeps the voice its clips were spoken by until `voice` names another or 
    This video uses the local voice. Add an OpenAI API key, then say `use cloud voice` and I'll record it again.
    ```
 
-Any other change to the narration or the beats needs a new take. `--mux-only` renders the last take again without recording, whatever has changed since. `--respeak` voices every line again, for a clip that came out wrong.
+Any other change to the narration or the beats needs a new take. `--mux-only` renders the last take again without recording, whatever has changed since. `--respeak` voices every line again, for a clip that came out wrong. With an OpenAI or Gemini voice, each run that has it pays for every line, so pass it once, with `--speak-only`, and leave it out of the runs after that. If that run stops partway, a run without it keeps the old clips of the lines it hadn't reached. To change the narrator, set `voice` instead: a run that stops then picks up where it left off.
 
 ## Target
 
