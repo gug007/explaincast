@@ -166,7 +166,8 @@ function deadAir(timeline) {
 // way, so only the transcript gives it away. Each place the two part shows
 // what was written against what was heard. A short run heard as other words
 // is a NOTE, since it is most likely a name the transcript spells its own way,
-// with the "heard" entry that settles it; a skipped or longer run is a WARN.
+// with the "heard" entry that settles it; a skipped or longer run, or a whole
+// last sentence, is a WARN.
 const GAP_SAYS = {
   skipped: { level: "WARN", what: "the voice skipped words, so the captions show words nobody says", todo: "Reword the line, then take again." },
   differs: { level: "WARN", what: "the transcript differs from the script", todo: "The voice may have said something else: reword the line, then take again." },

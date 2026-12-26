@@ -259,52 +259,78 @@ function inContext(list, a, b) {
   return [lo > 0 ? "…" : "", [...list.slice(lo, a), `[${run}]`, ...list.slice(b + 1, hi)].join(" "), hi < list.length ? "…" : ""].join("");
 }
 
+// A sum in the transcript: OpenAI's word list drops the currency's sign, so
+// "34 dollars" is heard as "34", "5 million dollars" as "5 million" and
+// "34 dollars and 50 cents" as "34" "50".
+const CURRENCY_WORD = /^(dollars?|euros?|pounds?|cents?|долл?ар\p{L}*|евро|євро|рубл\p{L}*|гривн\p{L}*|гривен\p{L}*|фунт\p{L}*|цент(?!р)\p{L}*|копе\p{L}*)$/u;
+const SCALE_WORD = /^(thousand|million|billion|trillion|тысяч\p{L}*|миллион\p{L}*|миллиард\p{L}*)$/u;
+const AND_WORD = /^(and|и|і|та)$/;
+
+// How many of the unmatched words [i, end] a sum heard in digits just before
+// them accounts for: its currency's name, unless a word was heard for each
+// word of the run, and the "and" before its cents.
+function saidInSum(all, i, end, spoken, from, to) {
+  let k = from - 1;
+  while (k > 0 && SCALE_WORD.test(spoken[k].n) && !spoken[k].digits) k--;
+  if (!spoken[k]?.digits || !CURRENCY_WORD.test(all[i]) || end - i < to - from) return 0;
+  return end === i + 1 && from === to && AND_WORD.test(all[end]) && spoken[to]?.digits ? 2 : 1;
+}
+
+// Where the last sentence of `text` starts among its words (norm()): 0 for a
+// text of one sentence.
+function lastSentenceAt(text) {
+  const before = text.trim().split(/(?<=[.!?…])\s+/).slice(0, -1);
+  return norm(before.join(" ")).length;
+}
+
 // The written words the transcript has no match for, in runs, each set
 // against what was heard between its matched neighbours: words [i, end] of
 // the text, spoken words [from, to). Nothing heard there means the voice
 // skipped the run ("skipped"). A short run heard as a few other words is most
 // likely a name the transcript spells its own way ("spelling"); anything
-// longer may be the voice saying something else ("differs"). A currency's
-// name with nothing heard for it, right after a number heard in digits, is
-// the transcript writing the sum with its sign, "$34" for "34 dollars"
-// ("currency"). `aligned` is alignWords()'s result.
-const CURRENCY_WORD = /^(dollars?|euros?|pounds?|cents?|долл?ар\p{L}*|евро|євро|рубл\p{L}*|гривн\p{L}*|гривен\p{L}*|фунт\p{L}*|цент\p{L}*|копе\p{L}*)$/u;
-function gapRuns({ all, times, spoken, heardAt }) {
+// longer may be the voice saying something else ("differs"). So may a whole
+// last sentence, however short: the voice most likely swallowed it, and
+// Whisper made words up in its place ("Then close the window." as "Thank
+// you."). Only a line of one word can be a name on its own. `aligned` is
+// alignWords()'s result for `text`.
+function gapRuns(text, { all, times, spoken, heardAt }) {
+  const last = lastSentenceAt(text);
   const runs = [];
-  for (let i = 0; i < all.length; i++) {
-    if (times[i] != null) continue;
-    let end = i;
+  for (let at = 0; at < all.length; at++) {
+    if (times[at] != null) continue;
+    let end = at;
     while (end + 1 < all.length && times[end + 1] == null) end++;
-    const from = i > 0 ? heardAt[i - 1][1] : 0;
+    const from = at > 0 ? heardAt[at - 1][1] : 0;
     const to = end + 1 < all.length ? heardAt[end + 1][0] : spoken.length;
-    const heard = Math.max(0, to - from);
-    const sum = !heard && from > 0 && spoken[from - 1].digits != null && all.slice(i, end + 1).every((w) => CURRENCY_WORD.test(w));
-    const kind = sum ? "currency" : !heard ? "skipped" : heard <= 3 && end - i + 1 <= 4 ? "spelling" : "differs";
-    runs.push({ i, end, from, to, kind });
-    i = end;
+    const i = at + saidInSum(all, at, end, spoken, from, to);
+    at = end;
+    if (i > end) continue;
+    const wrote = all.slice(i, end + 1);
+    const heard = spoken.slice(from, to).map((s) => s.n);
+    const lastSentence = i <= last && end === all.length - 1 && all.length > 1;
+    const short = heard.length <= 3 && wrote.length <= 4 && !lastSentence;
+    runs.push({ i, end, from, to, wrote, heard, kind: !heard.length ? "skipped" : short ? "spelling" : "differs" });
   }
   return runs;
 }
 
-// gapRuns() as the report shows them, but for a currency's name, which was
-// said: the run in its written context, what
+// gapRuns() as the report shows them: the run in its written context, what
 // was heard there, and for a spelling the video.json "heard" entry that
-// matches it. `table` is the "heard" entries to match by, setHeard's by
-// default.
-function transcriptGaps(text, words = [], table = HEARD) {
-  const aligned = alignWords(text, words, table);
+// matches it.
+function transcriptGaps(text, words = []) {
+  const aligned = alignWords(text, words);
+  const { spoken } = aligned;
   const written = text.split(/\s+/).filter(Boolean);
   const wordOf = written.flatMap((w, n) => norm(w).map(() => n));
   const said = words.map((w) => (w.word || "").trim());
-  return gapRuns(aligned).filter((r) => r.kind !== "currency").map(({ i, end, from, to, kind }) => {
-    const heard = aligned.spoken.slice(from, to).map((s) => s.n);
-    const at = from < aligned.spoken.length ? aligned.spoken[from].src : said.length;
-    const [ha, hb] = heard.length ? [aligned.spoken[from].src, aligned.spoken[to - 1].src] : [at, at - 1];
+  return gapRuns(text, aligned).map(({ i, end, from, to, wrote, heard, kind }) => {
+    const at = from < spoken.length ? spoken[from].src : said.length;
+    const [ha, hb] = heard.length ? [spoken[from].src, spoken[to - 1].src] : [at, at - 1];
     return {
       kind,
       wrote: inContext(written, wordOf[i], wordOf[end]),
       heard: inContext(said, ha, hb),
-      ...(kind === "spelling" && { entry: { [heard.join(" ")]: aligned.all.slice(i, end + 1).join(" ") } }),
+      ...(kind === "spelling" && { entry: { [heard.join(" ")]: wrote.join(" ") } }),
     };
   });
 }

@@ -169,9 +169,20 @@ test("a heard entry written for how a word is said stands for the word as writte
 });
 
 test("a currency the transcript writes as a sign is no gap in the report, but a skipped word still is", () => {
-  const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
-  assert.deepStrictEqual(transcriptGaps("Цена 34 доллара в месяц.", said("Цена $34 в месяц.")), []);
-  assert.deepStrictEqual(transcriptGaps("It costs 100 dollars.", said("It costs $100.")), []);
-  assert.deepStrictEqual(transcriptGaps("It costs 100 dollars now.", said("It costs 100 now.")), [], "a sum heard in digits without its sign may lose the name too");
-  assert.deepStrictEqual(transcriptGaps("Buy 3 red apples.", said("Buy 3 apples.")).map((g) => g.kind), ["skipped"]);
+  assert.deepStrictEqual(transcriptGaps("Цена 34 доллара в месяц.", heard("Цена $34 в месяц.")), []);
+  assert.deepStrictEqual(transcriptGaps("It costs 100 dollars.", heard("It costs $100.")), []);
+  assert.deepStrictEqual(transcriptGaps("It costs 100 dollars now.", heard("It costs 100 now.")), [], "a sum heard in digits without its sign may lose the name too");
+  assert.deepStrictEqual(transcriptGaps("It costs 34 dollars and 50 cents.", heard("It costs 34 50.")), []);
+  assert.deepStrictEqual(transcriptGaps("Pay 34 dollars, Grafana says.", heard("Pay 34 Gravana says.")).map((g) => g.entry), [{ gravana: "grafana" }], "the currency is no part of the name after it");
+  assert.deepStrictEqual(transcriptGaps("It costs 100 dollars.", heard("It costs 100 euros.")).map((g) => g.kind), ["spelling"], "another word heard in its place still shows");
+  assert.deepStrictEqual(transcriptGaps("Buy 3 red apples.", heard("Buy 3 apples.")).map((g) => g.kind), ["skipped"]);
+  assert.deepStrictEqual(transcriptGaps("Откройте 3 центр сейчас.", heard("Откройте 3 сейчас.")).map((g) => g.kind), ["skipped"], "a centre is no cent");
+});
+
+test("a whole last sentence heard as other words is no spelling, however short", () => {
+  const kinds = (text, transcript) => transcriptGaps(text, heard(transcript)).map((g) => g.kind);
+  assert.deepStrictEqual(kinds("Save it now. Then close the window.", "Save it now. Thank you."), ["differs"]);
+  assert.deepStrictEqual(kinds("Close the window.", "Thank you."), ["differs"]);
+  assert.deepStrictEqual(kinds("Grafana.", "Gravana."), ["spelling"], "a line of one word can be a name");
+  assert.deepStrictEqual(kinds("Save it now. Then open Grafana.", "Save it now. Then open Gravana."), ["spelling"]);
 });
