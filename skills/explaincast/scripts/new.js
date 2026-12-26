@@ -5,9 +5,8 @@
 // beats.js, and for an idea a "treatment" to write in video.json and an empty
 // stage to draw its scenes on, with the kit beside it in idea/.
 // The nearest .explaincast.json up from the current folder supplies the
-// project's defaults: target, for, brand, look, hide, pronounce, heard, voice,
-// style, language, vertical. The user's settings.json adds its own "pronounce" and
-// "heard" entries under the project's.
+// project's defaults (DEFAULT_KEYS). The user's settings.json adds its own
+// "pronounce" and "heard" entries under the project's.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

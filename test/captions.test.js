@@ -121,7 +121,7 @@ test("the transcript is the script, a paragraph a line, under its chapters", () 
 test("the first chapter is named in the video's language when no line names it", () => {
   const t = { lines: [{ id: "a", startMs: 500, ms: 3000 }], cards: [] };
   const name = (video) => chapterMarks(t, video)[0].name;
-  assert.strictEqual(name({ narration: [{ id: "a", text: "Нажмите кнопку." }] }), "Вступление");
+  assert.strictEqual(name({ narration: [{ id: "a", text: "Нажмите эту кнопку." }] }), "Вступление");
   assert.strictEqual(name({ narration: [{ id: "a", text: "Натисніть кнопку." }] }), "Вступ");
   assert.strictEqual(name({ narration: [{ id: "a", text: "Click it." }] }), "Intro");
   assert.strictEqual(name({ narration: [{ id: "a", text: "Нажмите кнопку.", chapter: "Начало" }] }), "Начало");

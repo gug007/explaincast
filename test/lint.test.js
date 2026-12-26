@@ -130,4 +130,5 @@ test("a treatment names its subject, its look and its scenes", () => {
 test("a language is a two-letter code", () => {
   assert.deepStrictEqual(checkVideo({ ...ok, language: "uk" }, okBeats), { errors: [], warnings: [] });
   assert.match(checkVideo({ ...ok, language: "Ukrainian" }, okBeats).errors.join("\n"), /"language" is a two-letter code/);
+  assert.match(checkVideo({ ...ok, language: "ua" }, okBeats).errors.join("\n"), /got "ua"; Ukrainian is "uk"/);
 });

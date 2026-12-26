@@ -104,8 +104,10 @@ function namesIn(text, pronounce) {
 
 // `tempo` speeds a clip up after it is spoken (pitch kept), before its words
 // are timed, so the onsets match what plays. `language` (language.js) goes to
-// the transcriber; null leaves it to guess.
-function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, language = null, env, settings, today = localDate() }) {
+// the transcriber, which guesses without it, and paces a dry run's estimate.
+// `languageSet` says video.json names it: a transcript made without it is then
+// made again, which a guess is no reason for, as it could move a take's cues.
+function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, language, languageSet = false, env, settings, today = localDate() }) {
   const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings, today });
   const { engine, voice } = narrator;
   const style = engine.styled ? styled : "";
@@ -168,11 +170,18 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     return { wav, cached: false };
   }
 
-  async function words(line, wav) {
+  // The file is the list of words, or { language, words } when the transcriber
+  // was told a language.
+  async function words(line, wav, cachedOnly) {
     const file = path.join(audioDir, `${line.id}.words.json`);
-    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
+    if (fs.existsSync(file)) {
+      const had = JSON.parse(fs.readFileSync(file, "utf8"));
+      const stale = languageSet && !engine.englishOnly && had.language !== language;
+      if (stale && cachedOnly) console.log(`audio ${line.id}: keeping the transcript made before "language" was "${language}" (--speak-only makes it again)`);
+      if (!stale || cachedOnly) return had.words ?? had;
+    }
     const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce), language });
-    fs.writeFileSync(file, JSON.stringify(out));
+    fs.writeFileSync(file, JSON.stringify(language ? { language, words: out } : out));
     return out;
   }
 
@@ -183,7 +192,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     const heard = [];
     for (let attempt = 1; attempt <= 3; attempt++) {
       const { wav, cached } = await tts(line, { fresh: attempt > 1, cachedOnly });
-      const w = await words(line, wav);
+      const w = await words(line, wav, cachedOnly);
       const missed = missingWords(line, w);
       if (!missed.length) return { wav, words: w, cached };
       if (cached) {

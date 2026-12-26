@@ -84,10 +84,10 @@ test("post gives up after three tries and returns the last reply", async (t) => 
   assert.strictEqual(f.calls.length, 3);
 });
 
-function tmpVoice(t) {
+function tmpVoice(t, opts = {}) {
   const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
   t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
-  return makeVoice({ audioDir, voice: "marin", style: "plain", today: BEFORE });
+  return makeVoice({ audioDir, voice: "marin", style: "plain", today: BEFORE, ...opts });
 }
 
 test("a dry run estimates every unspoken line, in the narration's order", async (t) => {
@@ -238,19 +238,37 @@ test("a word said as pronounce asks, and written as written, is no reason to spe
 test("the transcriber is told the video's language", async (t) => {
   const heard = [{ word: "Натисніть", start: 0, end: 0.4 }, { word: "Зберегти.", start: 0.4, end: 0.9 }];
   const { audioDir, calls } = cloudVoice(t, heard);
-  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, language: "uk" }).prepare([{ id: "a", text: "Натисніть Зберегти." }]);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, language: "uk", today: BEFORE }).prepare([{ id: "a", text: "Натисніть Зберегти." }]);
   assert.strictEqual(calls[1].language, "uk");
 });
 
 test("a video with no language sends the transcriber none, as before", async (t) => {
   const { audioDir, calls } = cloudVoice(t, [{ word: "Save.", start: 0, end: 0.3 }]);
-  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {} }).prepare([{ id: "a", text: "Save." }]);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Save." }]);
   assert.strictEqual(calls[1].language, null);
 });
 
+test("setting the language on a voiced video transcribes its clips again, once, and never speaks them", async (t) => {
+  const heard = [{ word: "Натисніть", start: 0, end: 0.4 }, { word: "Зберегти.", start: 0.4, end: 0.9 }];
+  const { audioDir, calls } = cloudVoice(t, heard);
+  const narration = [{ id: "a", text: "Натисніть Зберегти." }];
+  const run = (opts, how) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE, ...opts }).prepare(narration, how);
+  const set = { language: "uk", languageSet: true };
+  await run({});
+  assert.strictEqual(calls.length, 2);
+  await run({ language: "uk" });
+  assert.strictEqual(calls.length, 2, "a guess keeps the transcript");
+  for (const how of [{ dry: true }, { cachedOnly: true }]) assert.deepStrictEqual((await run(set, how))[0].words, heard);
+  assert.strictEqual(calls.length, 2, "a dry run and a re-cut call nothing");
+  const [line] = await run(set);
+  assert.deepStrictEqual(line.words, heard);
+  assert.deepStrictEqual(calls.slice(2).map((c) => [c.url.split("/").pop(), c.language]), [["transcriptions", "uk"]]);
+  await run(set);
+  await run({});
+  assert.strictEqual(calls.length, 3, "and the new one is kept");
+});
+
 test("a dry run estimates a Russian or Ukrainian line at their slower pace per word", async (t) => {
-  const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
-  t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
-  const [line] = await makeVoice({ audioDir, voice: "marin", style: "plain", language: "ru" }).prepare([{ id: "a", text: "Раз два три четыре." }], { dry: true });
+  const [line] = await tmpVoice(t, { language: "ru" }).prepare([{ id: "a", text: "Раз два три четыре." }], { dry: true });
   assert.strictEqual(line.ms, 4 * 480 + 500);
 });

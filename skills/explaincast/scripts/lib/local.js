@@ -163,6 +163,7 @@ module.exports = {
   voice: "af_heart",
   jobs: 1,
   styled: false,
+  englishOnly: true,
   // The same text always comes out as the same clip, so saying it again
   // changes nothing.
   respeaks: false,
