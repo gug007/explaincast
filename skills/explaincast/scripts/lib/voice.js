@@ -7,6 +7,7 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 const { norm, alignWords, gapRuns, heardTable } = require("./words");
 const { userSettings } = require("./settings");
+const { wordMs } = require("./language");
 const { parseVoice, engineOfModel } = require("./narrators");
 const { findModel, isRetired, localDate } = require("./models");
 
@@ -109,8 +110,11 @@ function namesIn(text, pronounce) {
 }
 
 // `tempo` speeds a clip up after it is spoken (pitch kept), before its words
-// are timed, so the onsets match what plays.
-function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, env, settings, today = localDate() }) {
+// are timed, so the onsets match what plays. `language` (language.js) goes to
+// the transcriber, which guesses without it, and paces a dry run's estimate.
+// `languageSet` says video.json names it: a transcript made without it is then
+// made again, which a guess is no reason for, as it could move a take's cues.
+function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, language, languageSet = false, env, settings, today = localDate() }) {
   const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings, today });
   const { engine, voice } = narrator;
   const style = engine.styled ? styled : "";
@@ -186,11 +190,18 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     return { wav, cached: false };
   }
 
-  async function words(line, wav) {
+  // The file is the list of words, or { language, words } when the transcriber
+  // was told a language.
+  async function words(line, wav, cachedOnly) {
     const file = path.join(audioDir, `${line.id}.words.json`);
-    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
-    const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce) });
-    fs.writeFileSync(file, JSON.stringify(out));
+    if (fs.existsSync(file)) {
+      const had = JSON.parse(fs.readFileSync(file, "utf8"));
+      const stale = languageSet && !engine.englishOnly && had.language !== language;
+      if (stale && cachedOnly) console.log(`audio ${line.id}: keeping the transcript made before "language" was "${language}" (--speak-only makes it again)`);
+      if (!stale || cachedOnly) return had.words ?? had;
+    }
+    const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce), language });
+    fs.writeFileSync(file, JSON.stringify(language ? { language, words: out } : out));
     return out;
   }
 
@@ -201,7 +212,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     const heard = [];
     for (let attempt = 1; attempt <= 3; attempt++) {
       const { wav, cached } = await tts(line, { cachedOnly });
-      const w = await words(line, wav);
+      const w = await words(line, wav, cachedOnly);
       const missed = missingWords(line, w);
       if (!missed.length) return { wav, words: w, cached };
       if (cached) {
@@ -243,7 +254,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
       if (!line.text) return { ...line, ms: line.ms ?? SILENT_MS, silent: true };
       if (dry && !hasClip(line)) {
         const count = line.text.split(/\s+/).length;
-        return { ...line, ms: Math.round((count * 370) / tempo) + 500 };
+        return { ...line, ms: Math.round((count * wordMs(language)) / tempo) + 500 };
       }
       const { wav, words: w, cached } = await speak(line, cachedOnly || dry);
       const ms = durationMs(wav);

@@ -7,6 +7,7 @@ const { norm, findPhrase } = require("./words");
 const { audienceOf } = require("./audience");
 const { lookProblems } = require("./look");
 const { fixtureProblems } = require("./fixtures");
+const { languageProblem } = require("./language");
 
 const MAX_FRAME = { w: 1200, h: 680 };
 
@@ -83,6 +84,8 @@ function checkVideo(video, beats, { dir = null } = {}) {
   const errors = [];
   const warnings = [];
   if (!video.title) errors.push("video.json has no title");
+  const language = languageProblem(video.language);
+  if (language) errors.push(language);
   checkTarget(video.target, errors, dir);
   if (video.treatment !== undefined) checkTreatment(video, errors, warnings, dir);
   let audience;

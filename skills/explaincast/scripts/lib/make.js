@@ -27,6 +27,7 @@ const { chooseCover } = require("./coverpick");
 const { audienceOf } = require("./audience");
 const { lookOf } = require("./look");
 const { setHeard } = require("./words");
+const { languageOf, languageProblem, isLanguage, wordsFor } = require("./language");
 
 const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 let o, DIR;
@@ -55,7 +56,8 @@ const checkOnly = !!o.check;
 const audioDir = path.join(DIR, "audio");
 const wantsMusic = video.music ?? audience.music;
 const music = wantsMusic === false ? null : typeof wantsMusic === "string" ? path.resolve(DIR, wantsMusic) : DEFAULT_BED;
-const voice = makeVoice({ audioDir, voice: video.voice, style: video.style || DEFAULT_STYLE, respeak: !!o.respeak, pronounce: video.pronounce, heard: video.heard });
+const language = languageOf(video);
+const voice = makeVoice({ audioDir, voice: video.voice, style: video.style || DEFAULT_STYLE, respeak: !!o.respeak, pronounce: video.pronounce, heard: video.heard, language, languageSet: isLanguage(video.language) });
 const PROVIDER = { openai: "OpenAI's", google: "Google's" };
 const NARRATOR = `${voice.narrator.voice}, ${voice.narrator.engine === "local" ? "the local voice" : `${PROVIDER[voice.narrator.engine]} ${voice.narrator.model}`}`;
 // Printed with every result, for the reply to pass on.
@@ -323,7 +325,8 @@ async function makeVertical(lines) {
 function writeYoutube(list) {
   const y = video.youtube;
   if (!y) return;
-  const text = [video.title, "", ...(y.hook || []), "", ...(y.learn?.length ? ["You'll learn:", ...y.learn.map((l) => `- ${l}`), ""] : []), ...(list.length >= 3 ? ["Chapters:", ...list.map((c) => `${mmss(c.ms)} ${c.name}`), ""] : []), `Tags: ${(y.tags || []).join(", ")}`];
+  const say = wordsFor(language);
+  const text = [video.title, "", ...(y.hook || []), "", ...(y.learn?.length ? [say.learn, ...y.learn.map((l) => `- ${l}`), ""] : []), ...(list.length >= 3 ? [say.chapters, chaptersText(list)] : []), `${say.tags} ${(y.tags || []).join(", ")}`];
   fs.writeFileSync(path.join(DIR, "youtube.txt"), `${text.join("\n")}\n`);
 }
 
@@ -407,6 +410,8 @@ function voiceNote() {
     for (const w of lint.warnings) console.log(`lint: ${w}`);
     if (lint.errors.length) throw new Error(`the video has mistakes to fix before a take:\n  ${lint.errors.join("\n  ")}`);
   }
+  const wrongLanguage = languageProblem(video.language);
+  if (wrongLanguage) throw new Error(wrongLanguage);
   const lines = await voice.prepare(video.narration, { dry: dry || checkOnly, cachedOnly: muxOnly }).finally(() => voice.release());
   if (checkOnly) {
     process.exitCode = await check(lines);
