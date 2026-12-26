@@ -66,8 +66,8 @@ function keyBadges(presses = [], { showMs = SHOW_MS, totalMs = Infinity } = {}) 
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 
 // The badge's page: a pale pill of keycaps in the speed-up badge's style,
-// drawn at twice its CSS size like that badge, with room around it for the
-// shadow.
+// drawn at twice its CSS size like that badge (times the picture's `scale`,
+// quality.js), with room around it for the shadow.
 const badgeHtml = (caps) => `<!doctype html><meta charset="utf-8"><style>
 html, body { margin: 0; background: transparent; }
 #wrap { display: inline-block; padding: 24px 28px 36px; }
@@ -78,16 +78,17 @@ html, body { margin: 0; background: transparent; }
 // One PNG per distinct set of keycaps, in the frame cache beside the videos
 // (named by what it shows and how, so a changed style draws again). Returns a
 // file for each badge, in order.
-async function renderKeyBadges(dir, badges) {
+async function renderKeyBadges(dir, badges, { scale = 1 } = {}) {
   if (!badges.length) return [];
   fs.mkdirSync(dir, { recursive: true });
-  const fileOf = (caps) => path.join(dir, `keys-${crypto.createHash("sha1").update(badgeHtml(caps)).digest("hex").slice(0, 12)}.png`);
+  const size = scale === 1 ? "" : `@${scale}`;
+  const fileOf = (caps) => path.join(dir, `keys-${crypto.createHash("sha1").update(badgeHtml(caps)).digest("hex").slice(0, 12)}${size}.png`);
   const missing = [...new Map(badges.map((b) => [fileOf(b.caps), b.caps])).entries()].filter(([file]) => !fs.existsSync(file));
   if (missing.length) {
     const { chromium, CHROME } = require("./browser");
     const browser = await chromium.launch({ executablePath: CHROME, headless: true });
     try {
-      const page = await browser.newPage({ viewport: { width: 1200, height: 200 }, deviceScaleFactor: 2 });
+      const page = await browser.newPage({ viewport: { width: 1200, height: 200 }, deviceScaleFactor: 2 * scale });
       for (const [file, caps] of missing) {
         await page.setContent(badgeHtml(caps));
         await page.locator("#wrap").screenshot({ path: file, omitBackground: true });

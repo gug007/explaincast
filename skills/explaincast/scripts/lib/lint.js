@@ -8,6 +8,7 @@ const { audienceOf } = require("./audience");
 const { lookProblems } = require("./look");
 const { fixtureProblems } = require("./fixtures");
 const { languageProblem } = require("./language");
+const { qualityProblem } = require("./quality");
 
 const MAX_FRAME = { w: 1200, h: 680 };
 
@@ -86,6 +87,8 @@ function checkVideo(video, beats, { dir = null } = {}) {
   if (!video.title) errors.push("video.json has no title");
   const language = languageProblem(video.language);
   if (language) errors.push(language);
+  const quality = qualityProblem(video.quality);
+  if (quality) errors.push(`video.json ${quality}`);
   checkTarget(video.target, errors, dir);
   if (video.treatment !== undefined) checkTreatment(video, errors, warnings, dir);
   let audience;

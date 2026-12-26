@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me]
-//        [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--vertical] [--force]
+//        [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--quality low|normal|high]
+//        [--vertical] [--force]
 // Starts ~/Movies/explaincast/<slug>/ (EXPLAINCAST_DIR) with video.json and
 // beats.js, and for an idea a "treatment" to write in video.json and an empty
 // stage to draw its scenes on, with the kit beside it in idea/.
@@ -15,9 +16,10 @@ const { AUDIENCES } = require("./lib/audience");
 const { isFontFile } = require("./lib/look");
 const { mockFrom, isMap } = require("./lib/fixtures");
 const { userSettings, SETTINGS } = require("./lib/settings");
+const { qualityProblem } = require("./lib/quality");
 
-const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--vertical] [--force]';
-const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style", "language", "vertical"];
+const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--quality low|normal|high] [--vertical] [--force]';
+const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style", "language", "quality", "vertical"];
 const MAX_SLUG = 60;
 const KIT = path.join(__dirname, "..", "idea");
 const KIT_FILES = ["stage.css", "stage.js", "windows.css", "LICENSE-lucide.txt"];
@@ -96,7 +98,7 @@ function slugOf(title) {
 
 const { values: o, positionals } = parseArgs({
   args: process.argv.slice(2),
-  options: { for: { type: "string" }, url: { type: "string" }, file: { type: "string" }, app: { type: "string" }, slug: { type: "string" }, card: { type: "string" }, brand: { type: "string" }, vertical: { type: "boolean" }, force: { type: "boolean" } },
+  options: { for: { type: "string" }, url: { type: "string" }, file: { type: "string" }, app: { type: "string" }, slug: { type: "string" }, card: { type: "string" }, brand: { type: "string" }, quality: { type: "string" }, vertical: { type: "boolean" }, force: { type: "boolean" } },
   allowPositionals: true,
 });
 const title = positionals[0];
@@ -108,6 +110,10 @@ const target = o.url ? { type: "web", url: o.url, ...fixed(defaults.target) } : 
 if (!target) fail(`what does the video show?\n${USAGE}`);
 const audience = o.for || defaults.for || "public";
 if (!AUDIENCES[audience]) fail(`--for is ${Object.keys(AUDIENCES).join(", ")}`);
+if (o.quality) {
+  const problem = qualityProblem(o.quality);
+  if (problem) fail(`--${problem.replace(/"/g, "")}`);
+}
 
 const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 const dir = path.join(ROOT, o.slug || slugOf(title));
@@ -128,6 +134,7 @@ const video = {
   for: audience,
   target,
   ...(brand && { brand }),
+  ...(o.quality && { quality: o.quality }),
   ...(o.vertical && { vertical: true }),
   ...(idea && { treatment: TREATMENT }),
   narration,

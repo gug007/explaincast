@@ -100,6 +100,21 @@ test("a kept dry run's capture goes once another take begins", (t) => {
   assert.strictEqual(dryTakeFor(dir, key)?.id, second.id);
 });
 
+test("the quality is no part of the key, and a take is reused only where it is good enough", (t) => {
+  const { dir, v, lines } = video(t);
+  const key = takeKey(dir, v, lines);
+  assert.strictEqual(takeKey(dir, { ...v, quality: "low" }, lines), key);
+  const low = { density: 2, quick: true };
+  const normal = { density: 2, quick: false };
+  take(dir, { key });
+  assert.ok(currentTakeFor(dir, key, low) && currentTakeFor(dir, key, normal));
+  assert.strictEqual(currentTakeFor(dir, key, { density: 3, quick: false }), null, "high records more densely");
+  const file = path.join(dir, "timeline.json");
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), density: 2, quick: { realMs: 500 } }));
+  assert.ok(currentTakeFor(dir, key, low));
+  assert.strictEqual(currentTakeFor(dir, key, normal), null, "a quick take is only for low");
+});
+
 test("the current take renders again while nothing it was recorded from has changed and it had no warnings", (t) => {
   const { dir, v, lines } = video(t);
   const key = takeKey(dir, v, lines);

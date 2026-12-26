@@ -9,13 +9,15 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { alignWords, heardTable } = require("./words");
+const { lacks } = require("./quality");
 
 const TAKES = "_takes";
 const SCRIPT_FILES = ["video.json", "beats.js"];
 const pad = (n) => String(n).padStart(3, "0");
 // video.json keys that only the render reads: changing one leaves a recording
-// as good as a new one.
-const RENDER_ONLY = ["music", "look", "zooms", "keys", "speedUpWaits", "cover", "youtube", "hide", "title", "brand", "vertical"];
+// as good as a new one. "quality" also sets how a web page is recorded, which
+// a take is checked for on its own (cleanTake).
+const RENDER_ONLY = ["music", "look", "zooms", "keys", "speedUpWaits", "cover", "youtube", "hide", "title", "brand", "vertical", "quality"];
 
 function stamp(d = new Date()) {
   const two = (n) => String(n).padStart(2, "0");
@@ -163,20 +165,20 @@ function dropKeptDryRuns(dir) {
 }
 
 // A take's timeline, when its capture is still there and it was recorded for
-// `key` with no warnings: a new recording would only make the same take
-// again. Null otherwise.
-function cleanTake(raw, file, key) {
+// `key` with no warnings, as well as `need` asks (quality.js recordingOf): a
+// new recording would only make the same take again. Null otherwise.
+function cleanTake(raw, file, key, need) {
   const timeline = fs.existsSync(raw) && readTimeline(file);
-  return timeline && timeline.key === key && !timeline.warnings?.length ? timeline : null;
+  return timeline && timeline.key === key && !timeline.warnings?.length && !lacks(timeline, need) ? timeline : null;
 }
 
-// The newest take, when it is a dry run kept for `key`.
-function dryTakeFor(dir, key) {
+// The newest take, when it is a dry run kept for `key` that does for `need`.
+function dryTakeFor(dir, key, need) {
   const id = takeFolders(dir).at(-1);
   if (!id?.endsWith("-dry")) return null;
   const folder = path.join(dir, TAKES, id);
   const take = { id, folder, dry: true, raw: path.join(folder, "record.mkv"), timeline: path.join(folder, "timeline.json") };
-  return cleanTake(take.raw, take.timeline, key)?.reuse ? take : null;
+  return cleanTake(take.raw, take.timeline, key, need)?.reuse ? take : null;
 }
 
 // The dry run made the take: its log carries on with the render, and once
@@ -191,9 +193,9 @@ function useDryTake(dir, take, media) {
   return { archived, stopLog };
 }
 
-// The video's current take, when it is clean for `key`: the render can use it
-// as it is. Its timeline, or null.
-const currentTakeFor = (dir, key) => cleanTake(path.join(dir, "record.mkv"), path.join(dir, "timeline.json"), key);
+// The video's current take, when it is clean for `key` and does for `need`: the
+// render can use it as it is. Its timeline, or null.
+const currentTakeFor = (dir, key, need) => cleanTake(path.join(dir, "record.mkv"), path.join(dir, "timeline.json"), key, need);
 
 function freeFolder(base) {
   if (!fs.existsSync(base)) return base;

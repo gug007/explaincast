@@ -248,8 +248,9 @@ function takeChecks({ warnings = [], notes = [] }) {
 // `raw` is the take's capture; on an edited cut its clock is the take's, not
 // the cut's. `privacy` is how a name on screen counts for this audience.
 // `thumbnail` (optional) says which picture became thumbnail.jpg and why, for
-// the report; `more` holds checks made while rendering, such as the chapters.
-function runQa({ dir, mp4, raw, timeline, video, privacy = "FAIL", lines = [], zooms, thumbnail, more = [], log = console.log }) {
+// the report, and `quality` what level and size the MP4 is; `more` holds
+// checks made while rendering, such as the chapters.
+function runQa({ dir, mp4, raw, timeline, video, quality, privacy = "FAIL", lines = [], zooms, thumbnail, more = [], log = console.log }) {
   const qaDir = path.join(path.dirname(mp4), "qa");
   fs.mkdirSync(qaDir, { recursive: true });
   const checks = [];
@@ -268,6 +269,7 @@ function runQa({ dir, mp4, raw, timeline, video, privacy = "FAIL", lines = [], z
   const report = {
     video: path.basename(dir),
     mp4,
+    ...(quality && { quality }),
     checkedAt: new Date().toISOString(),
     pass: !checks.some((c) => c.level === "FAIL"),
     checks,

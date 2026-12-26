@@ -20,10 +20,10 @@ ${look.fontFace}${overlayCss(look)}
 // at their right (compose.js COVER).
 const APP_LAYOUT = "cover";
 
-const cardLook = (look = DEFAULT_LOOK) =>
+const cardLook = (look = DEFAULT_LOOK, scale = 1) =>
   crypto
     .createHash("sha1")
-    .update(cardHtml(look) + installStage.toString() + JSON.stringify(OPEN_LIFT) + APP_LAYOUT + look.key)
+    .update(cardHtml(look) + installStage.toString() + JSON.stringify(OPEN_LIFT) + APP_LAYOUT + look.key + (scale === 1 ? "" : `@${scale}`))
     .digest("hex")
     .slice(0, 12);
 
@@ -35,49 +35,63 @@ async function cardPage(page, look) {
   await page.evaluate((font) => Promise.all([document.fonts.load(`600 150px ${font}`).catch(() => {}), window.__lc.logoReady()]), look.font);
 }
 
-// A held card (the closing one) carries the look's logo.
-async function renderCards(cards, dir, size, { layout, look = DEFAULT_LOOK } = {}) {
-  if (!cards.length) return [];
-  const browser = await chromium.launch({ executablePath: CHROME, headless: true });
-  const context = await browser.newContext({ viewport: size, deviceScaleFactor: 1 });
-  const page = await context.newPage();
-  await cardPage(page, look);
-  if (layout) await page.evaluate((cls) => document.getElementById("explaincast-card").classList.add(cls), layout);
-  const files = [];
-  for (const [i, card] of cards.entries()) {
-    const file = path.join(dir, `card-${String(i).padStart(2, "0")}.mkv`);
-    await page.evaluate(() => window.__lc.cover());
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    const rec = new Recorder(file);
-    await page.screencast.start({ size, quality: 92, onFrame: (f) => rec.frame(f) });
-    const startedAt = Date.now();
-    for (let n = 0; !rec.started && Date.now() - startedAt < 5000; n++) {
-      await page.evaluate((n) => (document.getElementById("explaincast-tick").style.background = n % 2 ? "#000" : "#fff"), n);
-      await sleep(20);
-    }
-    if (!rec.started) throw new Error("card screencast never started");
-    const t0 = rec.startWall;
-    // An opener holds blank canvas until its beat ran, then the words animate
-    // in over the opaque card; the fades are added at mux time. Held cards never
-    // resolve, so that promise is dropped with the browser. The opener runs on
-    // past its end while the mux fades it out, and its words lift away.
-    const lead = card.first ? card.startMs : 0;
-    const lifts = card.first && !card.hold;
-    const length = lead + card.ms + (lifts ? OPEN_LIFT.fadeMs - OPEN_LIFT.leadMs : 0);
-    if (lead > 0) await sleep(Math.max(0, t0 + lead - Date.now()));
-    page.evaluate(({ t, ms, logo }) => window.__lc.card(t, ms, true, logo), { t: card.title, ms: card.ms + 2000, logo: !!card.hold }).catch(() => {});
-    if (lifts) {
-      await sleep(Math.max(0, t0 + lead + card.ms - OPEN_LIFT.titleLeadMs - Date.now()));
-      await page.evaluate((ms) => window.__lc.lift(ms), OPEN_LIFT.titleMs);
-    }
-    const rest = t0 + length - Date.now();
-    if (rest > 0) await sleep(rest);
-    await page.screencast.stop();
-    await rec.stop(length);
-    files.push(file);
+// One card on a page of its own, played and recorded in real time.
+async function renderCard(page, card, file, size) {
+  await page.evaluate(() => window.__lc.cover());
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const rec = new Recorder(file);
+  await page.screencast.start({ size, quality: 92, onFrame: (f) => rec.frame(f) });
+  const startedAt = Date.now();
+  for (let n = 0; !rec.started && Date.now() - startedAt < 5000; n++) {
+    await page.evaluate((n) => (document.getElementById("explaincast-tick").style.background = n % 2 ? "#000" : "#fff"), n);
+    await sleep(20);
   }
-  await browser.close();
-  return files;
+  if (!rec.started) throw new Error("card screencast never started");
+  const t0 = rec.startWall;
+  // An opener holds blank canvas until its beat ran, then the words animate
+  // in over the opaque card; the fades are added at mux time. Held cards never
+  // resolve, so that promise is dropped with the browser. The opener runs on
+  // past its end while the mux fades it out, and its words lift away.
+  const lead = card.first ? card.startMs : 0;
+  const lifts = card.first && !card.hold;
+  const length = lead + card.ms + (lifts ? OPEN_LIFT.fadeMs - OPEN_LIFT.leadMs : 0);
+  if (lead > 0) await sleep(Math.max(0, t0 + lead - Date.now()));
+  page.evaluate(({ t, ms, logo }) => window.__lc.card(t, ms, true, logo), { t: card.title, ms: card.ms + 2000, logo: !!card.hold }).catch(() => {});
+  if (lifts) {
+    await sleep(Math.max(0, t0 + lead + card.ms - OPEN_LIFT.titleLeadMs - Date.now()));
+    await page.evaluate((ms) => window.__lc.lift(ms), OPEN_LIFT.titleMs);
+  }
+  const rest = t0 + length - Date.now();
+  if (rest > 0) await sleep(rest);
+  await page.screencast.stop();
+  await rec.stop(length);
+}
+
+// The cards laid out on `size` and recorded at `scale` times it, `atOnce` of
+// them side by side (quality.js). A held card (the closing one) carries the
+// look's logo.
+async function renderCards(cards, dir, size, { layout, look = DEFAULT_LOOK, scale = 1, atOnce = 1 } = {}) {
+  if (!cards.length) return [];
+  // A picture larger than its layout has to be painted at that density; a
+  // smaller one the screencast scales down itself.
+  const dense = Math.max(1, scale);
+  const recorded = { width: Math.round(size.width * scale), height: Math.round(size.height * scale) };
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: dense === 1 ? [] : [`--force-device-scale-factor=${dense}`] });
+  try {
+    const context = await browser.newContext({ viewport: size, deviceScaleFactor: dense });
+    const files = cards.map((_, i) => path.join(dir, `card-${String(i).padStart(2, "0")}.mkv`));
+    const queue = cards.entries();
+    const drawer = async () => {
+      const page = await context.newPage();
+      await cardPage(page, look);
+      if (layout) await page.evaluate((cls) => document.getElementById("explaincast-card").classList.add(cls), layout);
+      for (const [i, card] of queue) await renderCard(page, card, files[i], recorded);
+    };
+    await Promise.all(Array.from({ length: Math.min(atOnce, cards.length) }, drawer));
+    return files;
+  } finally {
+    await browser.close();
+  }
 }
 
 // The YouTube thumbnail: the opening card itself, drawn still once its words

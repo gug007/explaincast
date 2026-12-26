@@ -7,6 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
 const { MASTER_OUT, MASTER_TAGS } = require("./compose");
+const { encodeArgs, qualityOf } = require("./quality");
 
 const FPS = 30;
 const FRAME_MS = 1000 / FPS;
@@ -101,14 +102,15 @@ function frameCount(file) {
   return Number(out.trim());
 }
 
-// The "4×" pill, drawn once per speed in the frame cache beside the videos.
-async function badge(dir, speed) {
-  const file = path.join(dir, `badge-${speed}x.png`);
+// The "4×" pill, drawn once per speed and size in the frame cache beside the
+// videos.
+async function badge(dir, speed, size = 1) {
+  const file = path.join(dir, `badge-${speed}x${size === 1 ? "" : `@${size}`}.png`);
   if (fs.existsSync(file)) return file;
   const { chromium, CHROME } = require("./browser");
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 260, height: 104 }, deviceScaleFactor: 2 });
+    const page = await browser.newPage({ viewport: { width: 260, height: 104 }, deviceScaleFactor: 2 * size });
     await page.setContent(`<!doctype html><style>
       html, body { margin: 0; background: transparent; }
       .pill { position: absolute; inset: 10px; border-radius: 42px; background: rgba(235, 229, 217, 0.96); box-shadow: 0 6px 22px rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; gap: 14px; font: 700 44px/1 -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #141414; }
@@ -124,9 +126,10 @@ async function badge(dir, speed) {
 
 // Cuts `src` (the straight render) into `out`. `mix(clips, totalMs)` returns
 // the soundtrack's { inputs, filter } ending in [a]; `clips` are the voiced
-// lines ({ id, wav }) by id. `badgeAt` places the speed-up badge (BADGE_AT).
+// lines ({ id, wav }) by id. `badgeAt` places the speed-up badge (BADGE_AT)
+// and `quality` (quality.js) sets the encode.
 // Returns the edited timeline.
-async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, workDir, size, badgeAt = BADGE_AT, log = console.log }) {
+async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, workDir, size, badgeAt = BADGE_AT, quality = qualityOf({}), log = console.log }) {
   fs.mkdirSync(workDir, { recursive: true });
   const segments = [];
   for (const [i, c] of plan.cuts.entries()) {
@@ -134,14 +137,17 @@ async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, work
     const args = ["-ss", (c.fromMs / 1000).toFixed(6), "-to", (c.toMs / 1000).toFixed(6), "-i", src];
     let graph = `[0:v]setpts=(PTS-STARTPTS)/${c.speed}${c.speed > 1 ? `,fps=${FPS}` : ""}`;
     if (c.speed > 1) {
-      args.push("-loop", "1", "-i", await badge(badgeDir, c.speed));
+      // Drawn bigger for a bigger picture, never blown up.
+      const drawn = Math.max(1, badgeAt.scale ?? 1);
+      const shrink = (badgeAt.scale ?? 1) / drawn;
+      args.push("-loop", "1", "-i", await badge(badgeDir, c.speed, drawn));
       const x = Math.round(size.width * badgeAt.x);
       const y = Math.round(size.height * badgeAt.y);
-      const scale = (badgeAt.scale ?? 1) === 1 ? "" : `scale=iw*${badgeAt.scale}:ih*${badgeAt.scale},`;
+      const scale = shrink === 1 ? "" : `scale=iw*${shrink}:ih*${shrink},`;
       graph += `[sp];[1:v]${scale}format=rgba,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[b];[sp][b]overlay=x=${x}-overlay_w/2:y=${y}-overlay_h/2:shortest=1`;
     }
     graph += `,${MASTER_OUT}[v]`;
-    ffmpeg([...args, "-filter_complex", graph, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", String(FPS), ...MASTER_TAGS, "-video_track_timescale", "15360", file]);
+    ffmpeg([...args, "-filter_complex", graph, "-map", "[v]", "-an", ...encodeArgs(quality), "-r", String(FPS), ...MASTER_TAGS, "-video_track_timescale", "15360", file]);
     segments.push({ ...c, file, outMs: (frameCount(file) * 1000) / FPS });
   }
   const placed = layout(segments);
@@ -160,4 +166,4 @@ async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, work
   return edited;
 }
 
-module.exports = { planEdit, layout, mapTime, editTimeline, renderEdit };
+module.exports = { BADGE_AT, planEdit, layout, mapTime, editTimeline, renderEdit };

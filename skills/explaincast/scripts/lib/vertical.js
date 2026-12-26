@@ -14,6 +14,7 @@ const { FPS, MASTER_OUT, MASTER_TAGS } = require("./compose");
 const { CARD_FADE_MS, OPEN_LIFT, POOLS_AT_REST } = require("./overlay");
 const { buildCues } = require("./captions");
 const { chapterMarks } = require("./chapters");
+const { encodeArgs } = require("./quality");
 
 const SIZE = { width: 1080, height: 1920 };
 const WIN = { x: 48, y: 470, size: 984, radius: 44 };
@@ -24,7 +25,7 @@ const KEYS = { scale: 0.75, mid: WIN.y + WIN.size - 90 };
 const SANS = `-apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif`;
 const LIT = "#ffd84d";
 // The crop moves once the pointer is this share of the square's side from its
-// middle, and not for less than `minPx` of the take; a move lasts the glide
+// middle, and not for less than `minPx` of the normal picture; a move lasts the glide
 // plus `extraMs`, `minMs` at least.
 const FOLLOW = { band: 0.3, minPx: 120, extraMs: 150, minMs: 600 };
 const HOLD = "loop=loop=-1:size=1";
@@ -41,6 +42,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // the zoom's scale, and a zoom out hands it back to the pointer.
 function cameraKeys({ moves = [], zooms = [], cap, box }) {
   const side = Math.min(cap.w, cap.h);
+  const minPx = (FOLLOW.minPx * cap.w) / box.w;
   const toCap = (x, y) => ({ x: ((x - box.x) * cap.w) / box.w, y: ((y - box.y) * cap.h) / box.h });
   const inside = (p) => ({ cx: clamp(p.x, side / 2, cap.w - side / 2), cy: clamp(p.y, side / 2, cap.h - side / 2) });
   const events = [...moves.map((m) => ({ kind: "move", ...m })), ...zooms.map((z) => ({ kind: "zoom", ...z }))].sort((a, b) => a.startMs - b.startMs);
@@ -61,7 +63,7 @@ function cameraKeys({ moves = [], zooms = [], cap, box }) {
     const reach = side * FOLLOW.band;
     if (Math.abs(pointer.x - at.cx) <= reach && Math.abs(pointer.y - at.cy) <= reach) continue;
     const next = inside(pointer);
-    if (Math.abs(next.cx - at.cx) < FOLLOW.minPx && Math.abs(next.cy - at.cy) < FOLLOW.minPx) continue;
+    if (Math.abs(next.cx - at.cx) < minPx && Math.abs(next.cy - at.cy) < minPx) continue;
     at = next;
     keys.push({ startMs: e.startMs, ms: Math.max(FOLLOW.minMs, e.ms + FOLLOW.extraMs), ...at, scale: 1 });
   }
@@ -233,7 +235,7 @@ function captionList(file, shots, blank) {
 
 // The cards as vertical clips, drawn again only when the cards or their look
 // change.
-async function verticalCards(cards, dir, look) {
+async function verticalCards(cards, dir, look, atOnce) {
   if (!cards.length) return [];
   const { renderCards, cardLook } = require("./cards");
   const key = crypto.createHash("sha1").update(JSON.stringify([cardLook(look), SIZE, cards.map((c) => [c.title, c.startMs, c.ms, c.first, c.hold])])).digest("hex").slice(0, 12);
@@ -242,7 +244,7 @@ async function verticalCards(cards, dir, look) {
   if (fs.existsSync(stamp) && fs.readFileSync(stamp, "utf8") === key && files.every((f) => fs.existsSync(f))) return files;
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const made = await renderCards(cards, dir, SIZE, { layout: "vertical", look });
+  const made = await renderCards(cards, dir, SIZE, { layout: "vertical", look, atOnce });
   fs.writeFileSync(stamp, key);
   return made;
 }
@@ -261,8 +263,10 @@ function ffmpeg(args) {
 // landscape cut plays them, `keys` and `keyFiles` its key badges. Without an
 // edit the sound is the landscape MP4's (`audioFrom`); with one (`plan`, see
 // edit.js) the picture is cut the same way and `mix` mixes the sound again.
+// 1080x1920 is what the apps play, so it is that size at every `quality`
+// (quality.js), which sets the encode.
 // Returns { file, ms }.
-async function renderVertical({ dir, file, take, timeline, lines, video, look, box, captureIn, zooms = [], keys = [], keyFiles = [], plan = null, mix, audioFrom, badgeDir, log = console.log }) {
+async function renderVertical({ dir, file, take, timeline, lines, video, look, box, captureIn, zooms = [], keys = [], keyFiles = [], plan = null, mix, audioFrom, badgeDir, quality, log = console.log }) {
   const work = path.join(dir, ".vertical");
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });
@@ -294,7 +298,7 @@ async function renderVertical({ dir, file, take, timeline, lines, video, look, b
     shots.forEach((s, i) => (s.file = rest[marks.length + i]));
     const capList = path.join(work, "captions.ffconcat");
     captionList(capList, shots, blank);
-    const cardFiles = await verticalCards(cards, path.join(dir, "cards-vertical"), look);
+    const cardFiles = await verticalCards(cards, path.join(dir, "cards-vertical"), look, quality.cardsAtOnce);
 
     const inputs = ["-i", take];
     const add = (...args) => {
@@ -351,18 +355,18 @@ async function renderVertical({ dir, file, take, timeline, lines, video, look, b
     });
     parts.push(`[${last}]${MASTER_OUT}[vout]`);
 
-    const encode = ["-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p", "-r", String(FPS), ...MASTER_TAGS];
+    const encode = [...encodeArgs(quality, { master: !!plan }), "-pix_fmt", "yuv420p", "-r", String(FPS), ...MASTER_TAGS];
     if (plan) {
       // Nearly lossless, since the edit encodes it once more.
       const straight = path.join(work, "straight.mp4");
-      ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", ...encode, "-crf", "12", "-an", "-t", sec(totalMs), "-f", "mp4", straight]);
+      ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", ...encode, "-an", "-t", sec(totalMs), "-f", "mp4", straight]);
       const { renderEdit } = require("./edit");
       // A wait has nothing said, so its badge goes where the captions would be.
       const badgeAt = { x: 0.5, y: CAPTION.mid / SIZE.height, scale: KEYS.scale };
-      await renderEdit({ src: straight, out: part, plan, timeline, clips: lines, mix, badgeDir, workDir: path.join(work, "edit"), size: SIZE, badgeAt, log: () => {} });
+      await renderEdit({ src: straight, out: part, plan, timeline, clips: lines, mix, badgeDir, workDir: path.join(work, "edit"), size: SIZE, badgeAt, quality, log: () => {} });
     } else {
       const audioIn = add("-i", audioFrom);
-      ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", "-map", `${audioIn}:a`, ...encode, "-crf", "18", "-c:a", "copy", "-t", sec(totalMs), "-movflags", "+faststart", "-f", "mp4", part]);
+      ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", "-map", `${audioIn}:a`, ...encode, "-c:a", "copy", "-t", sec(totalMs), "-movflags", "+faststart", "-f", "mp4", part]);
     }
     fs.renameSync(part, file);
     const ms = Math.round(Number(probe(file, "format=duration").split("\n")[0]) * 1000);

@@ -517,17 +517,44 @@ function mentions(text, term) {
 // clock jumps the rest, so every word and step stays where the take has it.
 // Waiting on the target right after a jump is time the take would have spent
 // in that wait, so it comes back off the jump (`credit`), until a press or a
-// key starts something new (`spend`).
+// key starts something new (`spend`). A quick take (`quick`, quality.js) is
+// recorded on the same clock with every glide and pause at its real length, so
+// only the time in which nothing moves is jumped.
 class Timing {
   constructor(opts = {}) {
     this.log = opts.log || (() => {});
-    this.fast = !!opts.fast;
+    this.quick = !!opts.quick;
+    this.fast = !!opts.fast || this.quick;
     this.skew = 0;
     this.bank = 0;
+    this.waitFrom = null;
+    this.limit = null;
   }
 
+  // While it waits on the target the clock stands still for as long as
+  // `credit` will take back, so what is recorded meanwhile has its right time.
   now() {
-    return Date.now() + this.skew;
+    const at = Date.now();
+    const waited = this.waitFrom == null ? 0 : Math.min(at - this.waitFrom, this.bank);
+    const now = at + this.skew - waited;
+    return this.limit == null ? now : Math.min(now, this.limit);
+  }
+
+  // Runs `step`, which is `ms` long. In a quick take it counts as no more than
+  // that, however long a busy Mac took over it: there is no wait afterwards in
+  // which the take would catch up.
+  async lasting(ms, step) {
+    if (!this.quick) return step();
+    const outer = this.limit;
+    const end = this.now() + ms;
+    this.limit = end;
+    try {
+      return await step();
+    } finally {
+      this.limit = null;
+      this.skew -= Math.max(0, this.now() - end);
+      this.limit = outer;
+    }
   }
 
   beginLine(line) {
@@ -569,13 +596,13 @@ class Timing {
     if (!this.fast) return sleep(ms);
     if (!(ms > 0)) return;
     const start = Date.now();
-    await this.quiet(ms);
+    await this.lasting(ms, () => this.quiet(ms));
     this.jump(ms - (Date.now() - start));
   }
 
   // A step's own pause, such as the beat between a glide and its press.
   async pause(ms) {
-    if (!this.fast) return sleep(ms);
+    if (!this.fast || this.quick) return this.lasting(ms, () => sleep(ms));
     const real = Math.min(ms, PAUSE_MS);
     await sleep(real);
     this.jump(ms - real);
@@ -599,7 +626,13 @@ class Timing {
   }
 
   // `ms` spent waiting on the target, which a check takes off its last jumps.
+  // `waiting` starts such a wait and `credit` ends it.
+  waiting(from = Date.now()) {
+    if (this.fast) this.waitFrom = from;
+  }
+
   credit(ms) {
+    this.waitFrom = null;
     const back = Math.min(ms, this.bank);
     this.skew -= back;
     this.bank -= back;

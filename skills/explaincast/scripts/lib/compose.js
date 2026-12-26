@@ -15,8 +15,8 @@ const FPS = 30;
 // Where the window sits in the output, in output pixels.
 function frameBox(out, frame, zoom) {
   return {
-    x: ((out.width / zoom - frame.width) / 2) * zoom,
-    y: ((out.height / zoom - frame.height) / 2) * zoom,
+    x: Math.round(((out.width / zoom - frame.width) / 2) * zoom),
+    y: Math.round(((out.height / zoom - frame.height) / 2) * zoom),
     w: frame.width * zoom,
     h: frame.height * zoom,
   };
@@ -48,7 +48,7 @@ async function frameAssets(dir, { out, frame, box, look = DEFAULT_LOOK }) {
   const radius = frame.radius * frame.zoom;
   await page.setContent(`<!doctype html><style>
 html, body { margin: 0; background: ${look.canvas}; width: ${out.width}px; height: ${out.height}px; overflow: hidden; }
-#pools { position: absolute; inset: -20%; filter: blur(60px); background: ${look.pools}; transform: ${POOLS_AT_REST}; opacity: ${POOL_OPACITY}; }
+#pools { position: absolute; inset: -20%; filter: blur(${30 * frame.zoom}px); background: ${look.pools}; transform: ${POOLS_AT_REST}; opacity: ${POOL_OPACITY}; }
 </style>${look.pools ? '<div id="pools"></div>' : ""}`);
   await page.screenshot({ path: assets.canvas });
   // An outer box-shadow is never painted under its own box, so a transparent

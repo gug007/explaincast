@@ -88,7 +88,11 @@ class Stage extends Timing {
         if (polled) this.credit(Date.now() - start);
         return r;
       }
-      if (Date.now() >= until) throw new Error(`waitFor: ${label(sel)} never became visible`);
+      if (!polled) this.waiting(start);
+      if (Date.now() >= until) {
+        this.credit(0);
+        throw new Error(`waitFor: ${label(sel)} never became visible`);
+      }
       await sleep(this.pollMs);
     }
   }
@@ -96,8 +100,12 @@ class Stage extends Timing {
   async waitGone(sel, timeout = 15000) {
     const start = Date.now();
     const until = start + timeout;
+    this.waiting(start);
     while (await this.locate(sel)) {
-      if (Date.now() >= until) throw new Error(`${label(sel)} is still on screen after ${timeout / 1000} s`);
+      if (Date.now() >= until) {
+        this.credit(0);
+        throw new Error(`${label(sel)} is still on screen after ${timeout / 1000} s`);
+      }
       await sleep(this.pollMs);
     }
     this.credit(Date.now() - start);
@@ -106,6 +114,7 @@ class Stage extends Timing {
   async until(done, { timeout = 120000, label: name = "wait" } = {}) {
     const start = Date.now();
     const end = start + timeout;
+    this.waiting(start);
     while (Date.now() < end) {
       if (await done()) {
         this.credit(Date.now() - start);
@@ -113,6 +122,7 @@ class Stage extends Timing {
       }
       await sleep(250);
     }
+    this.credit(0);
     this.warn("wait", `${name} did not finish within ${Math.round(timeout / 1000)} s`);
     return false;
   }
@@ -144,7 +154,7 @@ class Stage extends Timing {
   }
 
   async reaim(z, sel, aim) {
-    await sleep(z.ms);
+    await this.landed(z.ms);
     const r = await this.locate(sel).catch(() => null);
     if (!r) return;
     const now = aim(r);
@@ -152,6 +162,11 @@ class Stage extends Timing {
     if (Math.hypot(cx - z.cx, cy - z.cy) < 4) return;
     this.log(`zoom ${z.id}: ${label(sel)} moved while it zoomed, so it lands at ${cx},${cy} instead of ${z.cx},${z.cy}`);
     Object.assign(z, { cx, cy, rect: Object.fromEntries(Object.entries(now.rect).map(([k, v]) => [k, Math.round(v)])) });
+  }
+
+  // When a zoom of `ms` that starts now has landed.
+  landed(ms) {
+    return sleep(ms);
   }
 
   // Waits for the work a beat left running, such as a zoom being measured again.
@@ -174,7 +189,7 @@ class Stage extends Timing {
 
   // A glide of `ms`; a check's takes a moment and counts it whole.
   async glideFor(x, y, ms) {
-    if (!this.fast) return this.glide(x, y, ms);
+    if (!this.fast || this.quick) return this.lasting(ms, () => this.glide(x, y, ms));
     const start = Date.now();
     await this.glide(x, y, Math.min(ms, 60));
     this.jump(ms - (Date.now() - start));
@@ -197,6 +212,7 @@ class Stage extends Timing {
     const done = typeof opts.verify === "function" ? opts.verify : async () => !!(await this.locate(opts.verify));
     const what = typeof opts.verify === "function" ? "its check" : label(opts.verify);
     let waited = Date.now();
+    this.waiting(waited);
     const passed = () => {
       this.credit(Date.now() - waited);
       return p;
@@ -213,14 +229,17 @@ class Stage extends Timing {
           if (await done()) return passed();
           await sleep(150);
         }
+        this.credit(0);
         throw new Error(`click on ${label(sel)}: the target went away but ${what} never showed up`);
       }
+      this.credit(0);
       if (presses === 3) throw new Error(`click on ${label(sel)} did not take effect after 3 presses (${what} never passed)`);
       this.warn("click", `click on ${label(sel)} did not take, pressing again`);
       p = await this.settledPoint(sel, opts.at, p);
       this.spend();
       await this.pressAt(p);
       waited = Date.now();
+      this.waiting(waited);
     }
   }
 

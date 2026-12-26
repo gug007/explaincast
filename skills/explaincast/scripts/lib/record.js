@@ -71,7 +71,8 @@ const noRecorder = (capture) => ({
 // at that moment in `errorShot`. `check` walks the beats without recording
 // and without the narration's waits (Timing `fast`): what would fail or land
 // late shows in a fraction of the take's length, and its times are the take's.
-async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot, pace = {}, check = false }) {
+// `quick` (quality.js) records on that same clock, so the frames get its times.
+async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot, pace = {}, check = false, quick = false }) {
   const { gapMs = GAP_MS, leadMs = LEAD_MS, tailMs = TAIL_MS } = pace;
   const frame = frameFor(video);
   let t0 = Date.now();
@@ -89,18 +90,18 @@ async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot,
   let stopping = false;
   try {
     const open = video.target.type === "window" ? require("./windowstage").openWindow : require("./webstage").openWeb;
-    const target = await open({ video, dir, frame, log });
+    const target = await open({ video, dir, frame, log, quick });
     later(() => target.close());
     if (beats.setup) await beats.setup({ ...target.hooks, video, dir, log });
     await target.ready();
     if (!check) {
-      rec = new Recorder(raw, { first: !!target.startsOnFirstFrame });
-      later(() => rec.stop(Date.now() - t0));
+      rec = new Recorder(raw, { first: !!target.startsOnFirstFrame, yields: quick });
+      later(() => rec.stop((stage ? stage.now() : Date.now()) - t0));
     }
-    capture = await target.capture((f) => rec?.frame(f));
+    capture = await target.capture((f) => rec?.frame(quick ? { data: f.data, timestamp: stage ? stage.now() : Date.now() } : f));
     later(() => capture.stop());
     rec ||= noRecorder(capture);
-    stage = target.stage({ capture, framesDir: check ? null : framesDir, log, dir, out: OUT, box: frameBox(OUT, frame, ZOOM), fast: check });
+    stage = target.stage({ capture, framesDir: check ? null : framesDir, log, dir, out: OUT, box: frameBox(OUT, frame, ZOOM), fast: check, quick });
     later(() => stage.finish());
     await stage.install();
     await stage.cover();
@@ -119,7 +120,7 @@ async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot,
     stopping = true;
     await capture.stop();
     await rec.stop(totalMs);
-    return { totalMs, lines: timeline, cards: stage.cards, zooms: stage.zooms, keys: stage.presses, moves: stage.moves, target: video.target.type, ...(stage.warnings.length && { warnings: stage.warnings }), ...(stage.notes.length && { notes: stage.notes }), ...(check && { check: { realMs: Date.now() - t0 } }) };
+    return { totalMs, lines: timeline, cards: stage.cards, zooms: stage.zooms, keys: stage.presses, moves: stage.moves, target: video.target.type, ...(target.density && { density: target.density }), ...(quick && { quick: { realMs: Date.now() - t0 } }), ...(stage.warnings.length && { warnings: stage.warnings }), ...(stage.notes.length && { notes: stage.notes }), ...(check && { check: { realMs: Date.now() - t0 } }) };
   } catch (e) {
     stopping = true;
     if (capture?.latest) {
@@ -146,13 +147,13 @@ async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot,
   }
 }
 
-// The topic cards as clips in the video's look (look.js), run after the take
+// The topic cards as clips in the video's look (look.js) and quality, run after the take
 // is saved so a rendering hiccup never costs the recording.
-async function renderTimelineCards(timeline, dir, look) {
+async function renderTimelineCards(timeline, dir, look, quality) {
   const cardsDir = path.join(dir, "cards");
   fs.rmSync(cardsDir, { recursive: true, force: true });
   fs.mkdirSync(cardsDir, { recursive: true });
-  return renderCards(timeline.cards || [], cardsDir, OUT, { layout: APP_LAYOUT, look });
+  return renderCards(timeline.cards || [], cardsDir, OUT, { layout: APP_LAYOUT, look, scale: quality.scale, atOnce: quality.cardsAtOnce });
 }
 
 module.exports = { recordTake, renderTimelineCards, GAP_MS, LEAD_MS, TAIL_MS };

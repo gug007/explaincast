@@ -1,3 +1,4 @@
+const os = require("os");
 const { spawn } = require("child_process");
 
 const FPS = 30;
@@ -8,8 +9,10 @@ const FPS = 30;
 // Chrome sends before the page has painted.
 class Recorder {
   // `first: true` starts the clock on the very first frame, for a capture
-  // that sends no stale opener and may stay still for a long time.
-  constructor(file, { first = false } = {}) {
+  // that sends no stale opener and may stay still for a long time. `yields`
+  // lets what is being recorded run first: a quick take's jumps hand over
+  // seconds of frames at once.
+  constructor(file, { first = false, yields = false } = {}) {
     this.file = file;
     this.startOnFirst = first;
     this.first = null;
@@ -22,6 +25,7 @@ class Recorder {
       ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "mjpeg", "-i", "pipe:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv444p", file],
       { stdio: ["pipe", "ignore", "pipe"] },
     );
+    if (yields && this.ffmpeg.pid) os.setPriority(this.ffmpeg.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
     this.err = "";
     this.failed = null;
     this.stopped = null;

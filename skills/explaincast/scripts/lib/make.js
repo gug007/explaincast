@@ -20,12 +20,13 @@ const { lintDir, youtubeTodo } = require("./lint");
 const { writeCaptions } = require("./captions");
 const { chapters, chaptersText, mmss } = require("./chapters");
 const { runQa } = require("./qa");
-const { planEdit, renderEdit } = require("./edit");
+const { planEdit, renderEdit, BADGE_AT } = require("./edit");
 const { renderVertical } = require("./vertical");
 const { renderCover } = require("./cover");
 const { chooseCover } = require("./coverpick");
 const { audienceOf } = require("./audience");
 const { lookOf } = require("./look");
+const { qualityOf, recordingOf, lacks, encodeArgs, zoomsAt } = require("./quality");
 const { setHeard } = require("./words");
 const { languageOf, languageProblem, isLanguage, wordsFor } = require("./language");
 
@@ -63,6 +64,8 @@ const NARRATOR = `${voice.narrator.voice}, ${voice.narrator.engine === "local" ?
 // Printed with every result, for the reply to pass on.
 const BETTER_VOICE = 'better audio: the cloud voice sounds more natural than the local one. Set "voice": "openai" in video.json and take again; it needs an OpenAI API key (https://github.com/gug007/explaincast#voice)';
 const frame = frameFor(video);
+const quality = qualityOf(video);
+const recording = recordingOf(video);
 const captureIn = video.target.type === "web" ? SCREENCAST_IN : CAPTURE_IN;
 // The cards', thumbnail's and canvas's look: explaincast's own, or video.json
 // "look" (look.js). Read when the render starts, so --mux-only applies a change.
@@ -77,7 +80,7 @@ const P = { raw: path.join(DIR, "record.mkv"), timeline: path.join(DIR, "timelin
 const SAME = `the same ${video.target.file ? "video.json, beats.js, clips and page" : "video.json, beats.js and clips"}`;
 const FRESH = "--fresh records a new one, as after a change to the app or its data";
 function useDryRun(key) {
-  const kept = dryTakeFor(DIR, key);
+  const kept = dryTakeFor(DIR, key, recording);
   if (!kept) return false;
   const min = Math.round((Date.now() - fs.statSync(kept.timeline).mtimeMs) / 60000);
   const { archived } = useDryTake(DIR, kept, MEDIA);
@@ -90,8 +93,12 @@ function useDryRun(key) {
 // warnings, is rendered again as it is: a change to the render's keys, a
 // line's chapter or a "heard" entry that moves no cue needs no new recording.
 function useCurrentTake(key) {
-  const current = currentTakeFor(DIR, key);
-  if (!current) return false;
+  const current = currentTakeFor(DIR, key, recording);
+  if (!current) {
+    const lesser = currentTakeFor(DIR, key);
+    if (lesser) console.log(`take ${lesser.take} ${lacks(lesser, recording)}, so ${quality.name} quality records again`);
+    return false;
+  }
   console.log(`take ${current.take}: recorded from ${SAME} with no warnings, so it renders again without recording (${FRESH})`);
   return true;
 }
@@ -129,7 +136,7 @@ async function check(lines) {
 // take's beats.js starts fresh. A failure stops it before recording, and so
 // does a warning before a dry run, which would not be kept with one. A window
 // take checks only when asked (--check), since a check drives the real pointer
-// too.
+// too, and a quick one is over about as soon as a check.
 async function checkFirst() {
   const child = spawn(process.execPath, [__filename, DIR, "--check"], { stdio: ["ignore", "pipe", "inherit"] });
   let rest = "";
@@ -148,7 +155,7 @@ async function checkFirst() {
 async function record(lines) {
   const key = takeKey(DIR, video, lines);
   if (!dry && !o.fresh && (useCurrentTake(key) || useDryRun(key))) return;
-  if (!o["no-check"] && video.target.type === "web") await checkFirst();
+  if (!o["no-check"] && video.target.type === "web" && !recording.quick) await checkFirst();
   const beats = require(path.join(DIR, "beats.js"));
   const framesDir = path.join(DIR, "frames");
   fs.rmSync(framesDir, { recursive: true, force: true });
@@ -158,7 +165,7 @@ async function record(lines) {
   const interrupted = onTeardown(() => failTake(take, new Error("interrupted (Ctrl-C or a kill signal)")));
   let timeline;
   try {
-    timeline = await recordTake({ video, dir: DIR, lines, beats, raw: take.raw, framesDir, errorShot: path.join(take.folder, "error.jpg"), pace: audience.pace });
+    timeline = await recordTake({ video, dir: DIR, lines, beats, raw: take.raw, framesDir, errorShot: path.join(take.folder, "error.jpg"), pace: audience.pace, quick: recording.quick });
   } catch (e) {
     interrupted();
     take.partial = e.partial;
@@ -173,7 +180,7 @@ async function record(lines) {
   timeline.key = key;
   if (keep) timeline.reuse = true;
   fs.writeFileSync(take.timeline, JSON.stringify(timeline, null, 2));
-  console.log(`recorded ${(timeline.totalMs / 1000).toFixed(1)}s (${voice.narrator.voice})`);
+  console.log(`recorded ${(timeline.totalMs / 1000).toFixed(1)}s${timeline.quick ? ` in ${(timeline.quick.realMs / 1000).toFixed(1)} s, without the waits where nothing moves` : ""} (${voice.narrator.voice})`);
   printFound("warning", timeline.warnings);
   if (dry) {
     finishDryTake(take, { keep });
@@ -188,10 +195,10 @@ async function record(lines) {
 // are gone or the card's look has changed since).
 async function ensureCards() {
   const timeline = JSON.parse(fs.readFileSync(P.timeline, "utf8"));
-  const want = cardLook(look);
+  const want = cardLook(look, quality.scale);
   const have = timeline.cardLook === want && timeline.cardFiles?.length === (timeline.cards || []).length && timeline.cardFiles.every((f) => fs.existsSync(f));
   if (have) return;
-  timeline.cardFiles = await renderTimelineCards(timeline, DIR, look);
+  timeline.cardFiles = await renderTimelineCards(timeline, DIR, look, quality);
   timeline.cardLook = want;
   fs.writeFileSync(P.timeline, JSON.stringify(timeline, null, 2));
   console.log(`cards: ${timeline.cardFiles.length} clip(s)`);
@@ -206,8 +213,8 @@ function mixFor(clips, totalMs, base = 0) {
 }
 
 // The straight render of the take into `file`. Without `audio` it is picture
-// only, for the edit to cut.
-async function mux(lines, { file, crf = 18, audio = true }) {
+// only and nearly lossless, for the edit to cut and encode once more.
+async function mux(lines, { file, audio = true }) {
   const timeline = JSON.parse(fs.readFileSync(P.timeline, "utf8"));
   const fit = fitLines(timeline, lines);
   for (const n of fit.notes) console.log(n);
@@ -216,12 +223,13 @@ async function mux(lines, { file, crf = 18, audio = true }) {
   const spoken = timeline.lines.map((t) => ({ ...t, line: lines.find((l) => l.id === t.id) })).filter((t) => !t.line.silent);
   const zooms = editZooms(timeline.zooms || [], video.zooms, (m) => console.log(m));
   if (zooms.some((z) => z.id)) console.log(`zooms: ${zooms.map((z) => z.id).join(" ")} (video.json "zooms" adjusts one by id)`);
-  const box = frameBox(OUT, frame, ZOOM);
-  const assets = await frameAssets(path.join(path.dirname(DIR), "_frame"), { out: OUT, frame: { ...frame, zoom: ZOOM }, box, look });
+  const { out, zoom } = quality;
+  const box = frameBox(out, frame, zoom);
+  const assets = await frameAssets(path.join(path.dirname(DIR), "_frame"), { out, frame: { ...frame, zoom }, box, look });
   const keys = video.keys === false ? [] : keyBadges(timeline.keys, { totalMs });
-  const keyFiles = await renderKeyBadges(path.join(path.dirname(DIR), "_frame"), keys);
+  const keyFiles = await renderKeyBadges(path.join(path.dirname(DIR), "_frame"), keys, { scale: quality.scale });
   if (keys.length) console.log(`keys: ${keys.length} badge(s) (video.json "keys": false leaves them out)`);
-  const graph = videoGraph({ ...assets, out: OUT, box, cards: timeline.cards || [], cardFiles: timeline.cardFiles || [], zooms, keys, keyFiles, totalMs, take: P.raw, captureIn });
+  const graph = videoGraph({ ...assets, out, box, cards: timeline.cards || [], cardFiles: timeline.cardFiles || [], zooms: zoomsAt(zooms, quality), keys, keyFiles, totalMs, take: P.raw, captureIn });
   const inputs = ["-i", P.raw, ...graph.inputs];
   let filter = graph.filter;
   const maps = ["-map", graph.label];
@@ -235,7 +243,7 @@ async function mux(lines, { file, crf = 18, audio = true }) {
     "-y", ...inputs,
     "-filter_complex", filter,
     ...maps,
-    "-c:v", "libx264", "-preset", "medium", "-crf", String(crf), "-pix_fmt", "yuv420p", "-r", "30", ...graph.tags,
+    ...encodeArgs(quality, { master: !audio }), "-pix_fmt", "yuv420p", "-r", "30", ...graph.tags,
     ...(audio ? ["-c:a", "aac", "-b:a", "192k", "-ar", String(RATE)] : ["-an"]),
     "-t", (totalMs / 1000).toFixed(3),
     "-movflags", "+faststart",
@@ -270,8 +278,7 @@ async function render(lines) {
   const straight = path.join(work, "straight.mp4");
   fs.mkdirSync(work, { recursive: true });
   try {
-    // Nearly lossless, since the edit encodes it once more.
-    await mux(lines, { file: straight, crf: 12, audio: false });
+    await mux(lines, { file: straight, audio: false });
     const edited = await renderEdit({
       src: straight,
       out: part,
@@ -281,7 +288,9 @@ async function render(lines) {
       mix: (clips, totalMs) => mixFor(clips, totalMs),
       badgeDir: path.join(path.dirname(DIR), "_frame"),
       workDir: work,
-      size: OUT,
+      size: quality.out,
+      badgeAt: { ...BADGE_AT, scale: quality.scale },
+      quality,
     });
     placeMp4(part);
     return edited;
@@ -315,6 +324,7 @@ async function makeVertical(lines) {
       mix: (clips, totalMs) => mixFor(clips, totalMs),
       audioFrom: P.mp4,
       badgeDir: frameDir,
+      quality,
     });
     const landscape = Number(spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", P.mp4], { encoding: "utf8" }).stdout) * 1000;
     const off = Math.abs(made.ms - landscape);
@@ -360,7 +370,7 @@ async function finish(lines, timeline, taken, vertical) {
   if (audience.name === "public" && youtubeTodo(video)) more.push({ level: "WARN", check: "youtube", message: 'video.json "youtube" still has TODO placeholders, and youtube.txt carries them' });
   const opener = (timeline.cards || []).find((c) => c.first && !c.hold);
   const thumbnail = video.cover || (audience.thumbnail && opener) ? await makeThumbnail(path.join(DIR, "thumbnail.jpg"), opener?.title || video.title, taken) : null;
-  runQa({ dir: DIR, mp4: P.mp4, raw: P.raw, timeline, video, privacy: audience.privacy, lines, zooms: taken.zooms, thumbnail, more });
+  runQa({ dir: DIR, mp4: P.mp4, raw: P.raw, timeline, video, quality: `${quality.name}, ${quality.out.width}x${quality.out.height}`, privacy: audience.privacy, lines, zooms: taken.zooms, thumbnail, more });
 }
 
 // thumbnail.jpg: video.json's "cover" as written, "card" for the opening
@@ -432,6 +442,8 @@ function voiceNote() {
   if (dry) return;
   look = lookOf(video.look, DIR);
   if (look.brand) console.log(`look: video.json "look" (${Object.keys(video.look).join(", ")})`);
+  const short = lacks(JSON.parse(fs.readFileSync(P.timeline, "utf8")), recording);
+  console.log(`quality: ${quality.name}, ${quality.out.width}x${quality.out.height}${short ? `, though this take ${short}; a run without --mux-only records it for ${quality.name} quality` : ""}`);
   await ensureCards();
   const timeline = await render(lines);
   const vertical = video.vertical ? await makeVertical(lines) : null;

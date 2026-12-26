@@ -10,6 +10,7 @@ const { sleep } = require("./words");
 const { ZOOM } = require("./layout");
 const { OVERLAY_CSS, CURSOR_SVG, HOTSPOT, installStage } = require("./overlay");
 const { mockRoutes } = require("./fixtures");
+const { qualityOf } = require("./quality");
 
 const KEY_NAMES = { cmd: "Meta", shift: "Shift", alt: "Alt", ctrl: "Control", return: "Enter", enter: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: "Space", delete: "Backspace", down: "ArrowDown", up: "ArrowUp" };
 
@@ -17,6 +18,7 @@ class Screencast {
   latest = null;
   frames = 0;
   failed = null;
+  changedAt = 0;
 
   constructor(page, size, onFrame) {
     this.page = page;
@@ -29,7 +31,9 @@ class Screencast {
       size: this.size,
       quality: 92,
       onFrame: (f) => {
-        this.latest = Buffer.from(f.data);
+        const data = Buffer.from(f.data);
+        if (!this.latest?.equals(data)) this.changedAt = Date.now();
+        this.latest = data;
         this.frames++;
         this.onFrame(f);
       },
@@ -60,11 +64,51 @@ function controlAt({ x, y }) {
 }
 
 // In the page: whether something is still moving, a finite animation or
-// transition, or an idea page's step that has not finished.
+// transition, an idea page's step that has not finished, or in a quick take a
+// timer about to go off (watchTimers).
 function busy() {
   const moving = document.getAnimations().some((a) => a.playState === "running" && Number.isFinite(a.effect?.getTiming?.().iterations ?? 1));
-  return moving || !!window.stage?.busy?.();
+  return moving || !!window.stage?.busy?.() || !!window.__lcTimers?.();
 }
+
+// In the page, before its own scripts: counts the one-off timers due within
+// `soonMs`, which a page uses for what comes next ("Saving…" and then
+// "Saved"). One set by another timer is a loop, such as a poll, and is left
+// out.
+function watchTimers(soonMs) {
+  const { setTimeout: set, clearTimeout: clear } = window;
+  const due = new Set();
+  let inTimer = false;
+  window.setTimeout = (fn, ms, ...args) => {
+    if (typeof fn !== "function" || inTimer || ms > soonMs) {
+      const looped = typeof fn !== "function" ? fn : (...a) => {
+        const was = inTimer;
+        inTimer = true;
+        try { return fn.apply(window, a); } finally { inTimer = was; }
+      };
+      return set.call(window, looped, ms, ...args);
+    }
+    const id = set.call(window, (...a) => {
+      due.delete(id);
+      inTimer = true;
+      try { return fn.apply(window, a); } finally { inTimer = false; }
+    }, ms, ...args);
+    due.add(id);
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    due.delete(id);
+    clear.call(window, id);
+  };
+  window.__lcTimers = () => due.size > 0;
+}
+
+// When a quick take calls the page still: nothing drawn for `calmMs`, nothing
+// `busy` and no request younger than `requestMs` under way. A page that
+// always moves (a spinner, a caret, a video) counts as still after
+// `ambientMs`, and only timers due within `timerMs` are waited for.
+const STILL = { calmMs: 120, ambientMs: 1200, requestMs: 5000, timerMs: 1500 };
+const LONG_LIVED = ["eventsource", "websocket", "media", "ping"];
 
 const CHECK_ANIMATION_RATE = 8;
 
@@ -78,6 +122,8 @@ class WebStage extends Stage {
     this.pageChecks = opts.pageChecks;
     this.cardsSeen = 0;
     this.dir = opts.dir;
+    this.requests = new Map();
+    this.whenStill = [];
   }
 
   // An idea page built on the kit reports what it would flag on screen
@@ -119,7 +165,8 @@ class WebStage extends Stage {
     await this.drawOverlay();
     await this.page.mouse.move(this.pointer.x, this.pointer.y);
     this.page.on("domcontentloaded", () => this.drawOverlay().catch((e) => this.log(`overlay: ${e.message}`)));
-    if (this.fast) await this.quicken();
+    if (this.quick) this.watchRequests();
+    else if (this.fast) await this.quicken();
   }
 
   // A check plays the page's animations and transitions faster, so waiting
@@ -135,9 +182,41 @@ class WebStage extends Stage {
   // A check's wait: until the page is still, at most `ms`, so the next step
   // finds it as the take would.
   async quiet(ms) {
+    if (this.quick) return this.still(ms);
     const end = Date.now() + ms;
     await sleep(Math.min(ms, 60));
     while (Date.now() < end && (await this.page.evaluate(busy).catch(() => false))) await sleep(Math.min(50, end - Date.now()));
+  }
+
+  // A quick take's wait: everything the page does by itself plays out at its
+  // own pace on camera, and only the rest of `ms`, in which nothing happens,
+  // is jumped. A zoom that has not landed yet is aimed before the jump.
+  async still(ms) {
+    const start = Date.now();
+    const end = start + ms;
+    await sleep(Math.min(ms, STILL.calmMs));
+    while (Date.now() < end) {
+      const at = Date.now();
+      if (!this.loading(at) && !(await this.page.evaluate(busy).catch(() => false)) && (at - this.capture.changedAt >= STILL.calmMs || at - start >= STILL.ambientMs)) break;
+      await sleep(Math.max(0, Math.min(30, end - Date.now())));
+    }
+    for (const done of this.whenStill.splice(0)) done();
+    await this.settle();
+  }
+
+  landed(ms) {
+    return this.quick ? Promise.race([sleep(ms), new Promise((r) => this.whenStill.push(r))]) : super.landed(ms);
+  }
+
+  watchRequests() {
+    const over = (r) => this.requests.delete(r);
+    this.page.on("request", (r) => LONG_LIVED.includes(r.resourceType()) || this.requests.set(r, Date.now()));
+    this.page.on("requestfinished", over);
+    this.page.on("requestfailed", over);
+  }
+
+  loading(at) {
+    return [...this.requests.values()].some((from) => at - from < STILL.requestMs);
   }
 
   async nudge(n) {
@@ -280,12 +359,13 @@ async function fitWindow(context, page, frame) {
   await cdp.detach();
 }
 
-async function openWeb({ video, dir, frame, log }) {
+async function openWeb({ video, dir, frame, log, quick = false }) {
   const t = video.target;
-  const size = { width: frame.width * ZOOM, height: frame.height * ZOOM };
+  const { density } = qualityOf(video);
+  const size = { width: frame.width * density, height: frame.height * density };
   // Only a browser-wide scale reaches the screencast in device pixels; a
   // context's deviceScaleFactor leaves its frames at half the size.
-  const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: [`--force-device-scale-factor=${ZOOM}`, `--window-size=${frame.width},${frame.height + 100}`] });
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: [`--force-device-scale-factor=${density}`, `--window-size=${frame.width},${frame.height + 100}`] });
   const context = await browser.newContext({
     viewport: null,
     // A strict CSP would refuse the drawn cursor's styles.
@@ -302,6 +382,7 @@ async function openWeb({ video, dir, frame, log }) {
   const routes = mockRoutes(t.mock, dir);
   for (const [glob, reply] of routes) await context.route(glob, (route) => route.fulfill(reply));
   if (routes.length) log(`mock: ${routes.length} URL pattern(s) answered from video.json`);
+  if (quick) await context.addInitScript(watchTimers, STILL.timerMs);
   const page = await context.newPage();
   await fitWindow(context, page, frame);
   const url = t.file ? pathToFileURL(path.resolve(dir, t.file)).href : t.url;
@@ -315,6 +396,7 @@ async function openWeb({ video, dir, frame, log }) {
   const origin = { x: 0, y: 0, w: frame.width, h: frame.height, scale: ZOOM };
   return {
     hooks: { page, context },
+    density,
     // A page on the idea kit lays itself out first and says so with window.ready.
     ready: async () => {
       if (!t.file) return;
@@ -328,4 +410,4 @@ async function openWeb({ video, dir, frame, log }) {
   };
 }
 
-module.exports = { openWeb, WebStage };
+module.exports = { openWeb, WebStage, watchTimers };

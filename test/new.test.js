@@ -128,3 +128,13 @@ test("a Russian or Ukrainian title names its folder in Latin letters, and a take
   assert.strictEqual(path.basename(scaffold(t, ["How the cart works", ...web], root).dir), "how-the-cart-works");
   assert.throws(() => scaffold(t, ["Как работает корзина", ...web, "--slug", "koleso-po-kliku-chto-delaem"], root), /for a new video pass --slug <another name>/);
 });
+
+test("--quality reaches video.json over the project's own, and a wrong one is refused", (t) => {
+  const root = tmpRoot(t);
+  const web = ["--url", "http://localhost:3000", "--for", "me"];
+  assert.ok(!("quality" in load(scaffold(t, ["Plain", ...web], root).dir).video), "normal goes unsaid");
+  fs.writeFileSync(path.join(root, ".explaincast.json"), JSON.stringify({ quality: "high" }));
+  assert.strictEqual(load(scaffold(t, ["From the project", ...web], root).dir).video.quality, "high");
+  assert.strictEqual(load(scaffold(t, ["Asked for", ...web, "--quality", "low"], root).dir).video.quality, "low");
+  assert.throws(() => scaffold(t, ["Wrong", ...web, "--quality", "best"], root), /--quality is low, normal, high/);
+});
