@@ -9,6 +9,7 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 const { POOLS_AT_REST } = require("./overlay");
 const { DEFAULT_LOOK } = require("./look");
+const { phoneShell } = require("./phone");
 
 // The tallest the words may set, by style: the window cover's column keeps
 // 128 px clear above and below, the closeup's words stay inside their band.
@@ -24,7 +25,7 @@ const canvasCss = (look) => `${look.fontFace}
   .shot img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
 `;
 
-function layout(style, words, img, aspect, look = DEFAULT_LOOK) {
+function layout(style, words, img, aspect, look = DEFAULT_LOOK, phone = null) {
   if (style === "closeup") {
     return `<style>${canvasCss(look)}
       body { background: #1b1b1b; }
@@ -35,6 +36,19 @@ function layout(style, words, img, aspect, look = DEFAULT_LOOK) {
     <div class="shot"><img src="${img}"></div>
     <div class="band"><div class="pools"></div></div>
     <div class="words">${words}</div>`;
+  }
+  if (phone) {
+    const h = 1240;
+    const u = h / phone.height;
+    const shell = phoneShell(u);
+    return `<style>${canvasCss(look)}
+      .words { left: 128px; top: 50%; transform: translateY(-50%); width: 1160px; font-size: 208px; }
+      .shot { left: ${1880 - (h * aspect) / 2}px; top: ${720 - h / 2}px; width: ${h * aspect}px; height: ${h}px; overflow: visible; border-radius: ${phone.radius * u}px; box-shadow: ${shell.edge}, 0 80px 180px -40px rgba(0,0,0,.55), 0 20px 52px -20px rgba(0,0,0,.35); }
+      .shot img { border-radius: inherit; }
+    </style>
+    <div class="pools"></div>
+    <div class="words">${words}</div>
+    <div class="shot">${shell.buttons}<img src="${img}"></div>`;
   }
   const w = 1580;
   const h = Math.round(w / aspect);
@@ -84,7 +98,7 @@ async function renderCover({ cover, raw, timeline, frame, file, captureIn, look 
     const crop = [w, h, x, y].map((v) => Math.round(v * k)).join(":");
     execFileSync("ffmpeg", ["-v", "error", "-y", "-ss", at.toFixed(3), "-i", raw, "-frames:v", "1", "-vf", `scale=${captureIn},crop=${crop}`, shot]);
     const page = path.join(work, "cover.html");
-    fs.writeFileSync(page, `<!doctype html><meta charset="utf-8">${layout(style, escape(cover.words), "shot.png", w / h, look)}`);
+    fs.writeFileSync(page, `<!doctype html><meta charset="utf-8">${layout(style, escape(cover.words), "shot.png", w / h, look, cover.crop ? null : frame.phone)}`);
     const { chromium, CHROME } = require("./browser");
     const browser = await chromium.launch({ executablePath: CHROME, headless: true });
     try {

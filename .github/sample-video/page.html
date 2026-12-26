@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Notes</title>
+<style>
+  body { margin: 0; padding: 70px 150px; font: 24px/1.4 system-ui; color: #1c2b24; background: #f3f6f1; }
+  h1 { margin: 0 0 28px; font-size: 44px; }
+  form { display: flex; gap: 14px; }
+  input, button { font: inherit; padding: 14px 20px; border-radius: 12px; border: 2px solid #b9c7bd; }
+  input { flex: 1; background: #fff; }
+  button { border-color: #1f6b45; background: #1f6b45; color: #fff; font-weight: 600; }
+  ul { margin: 32px 0 0; padding: 0; list-style: none; }
+  li { margin-top: 12px; padding: 18px 22px; border-radius: 12px; background: #fff; border: 2px solid #d5dfd8; }
+</style>
+<h1>Notes</h1>
+<form>
+  <input id="note" value="Buy flour" autocomplete="off">
+  <button id="save">Save</button>
+</form>
+<ul id="list"></ul>
+<script>
+  document.querySelector("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const note = document.querySelector("#note");
+    const li = document.createElement("li");
+    li.textContent = note.value;
+    document.querySelector("#list").prepend(li);
+    note.value = "";
+  });
+</script>
+</html>

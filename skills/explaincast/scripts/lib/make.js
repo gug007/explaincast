@@ -9,26 +9,30 @@ const { parseCli, videoDir } = require("./cli");
 const { OUT, ZOOM, frameFor } = require("./layout");
 const { recordTake, renderTimelineCards, GAP_MS, LEAD_MS, TAIL_MS } = require("./record");
 const { cardLook, renderThumbnail } = require("./cards");
-const { videoGraph, frameAssets, frameBox, editZooms, CAPTURE_IN, SCREENCAST_IN } = require("./compose");
+const { videoGraph, frameAssets, frameBox, coverFor, editZooms, CAPTURE_IN, SCREENCAST_IN } = require("./compose");
 const { keyBadges, renderKeyBadges } = require("./keycaps");
 const { makeVoice } = require("./voice");
+const { stopNote } = require("./stopping");
+const { ffmpeg } = require("./ffmpeg");
+const { Progress } = require("./progress");
 const { DEFAULT_BED, RATE, soundtrack } = require("./mix");
 const { beginTake, failTake, promote, finishDryTake, takeKey, dryTakeFor, useDryTake, currentTakeFor } = require("./takes");
 const { exitOnSignals, runTeardown, onTeardown } = require("./teardown");
 const { fitLines } = require("./fit");
 const { lintDir, youtubeTodo } = require("./lint");
 const { writeCaptions } = require("./captions");
+const { embed } = require("./embed");
 const { chapters, chaptersText, mmss } = require("./chapters");
 const { runQa } = require("./qa");
-const { planEdit, renderEdit, BADGE_AT } = require("./edit");
+const { planEdit, renderEdit } = require("./edit");
 const { renderVertical } = require("./vertical");
 const { renderCover } = require("./cover");
 const { chooseCover } = require("./coverpick");
 const { audienceOf } = require("./audience");
 const { lookOf } = require("./look");
-const { qualityOf, recordingOf, lacks, encodeArgs, zoomsAt } = require("./quality");
+const { qualityOf, recordingOf, lacks, checksOf, encodeArgs, zoomsAt } = require("./quality");
 const { setHeard } = require("./words");
-const { languageOf, languageProblem, isLanguage, wordsFor } = require("./language");
+const { languageOf, languageProblem, isLanguage, wordMs, wordsFor } = require("./language");
 
 const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 let o, DIR;
@@ -64,7 +68,8 @@ const NARRATOR = `${voice.narrator.voice}, ${voice.narrator.engine === "local" ?
 // Printed with every result, for the reply to pass on.
 const BETTER_VOICE = 'better audio: the cloud voice sounds more natural than the local one. Set "voice": "openai" in video.json and take again; it needs an OpenAI API key (https://github.com/gug007/explaincast#voice)';
 const frame = frameFor(video);
-const quality = qualityOf(video);
+// Read again for the take when the render starts.
+let quality = qualityOf(video);
 const recording = recordingOf(video);
 const captureIn = video.target.type === "web" ? SCREENCAST_IN : CAPTURE_IN;
 // The cards', thumbnail's and canvas's look: explaincast's own, or video.json
@@ -74,6 +79,28 @@ let look;
 const MEDIA = ["record.mkv", "timeline.json", `${slug}.mp4`, `${slug}-vertical.mp4`, `${slug}.srt`, `${slug}.vtt`, "transcript.txt", "chapters.txt", "youtube.txt", "cards", "cards-vertical", "qa"];
 // The current take and its render.
 const P = { raw: path.join(DIR, "record.mkv"), timeline: path.join(DIR, "timeline.json"), mp4: path.join(DIR, `${slug}.mp4`), vertical: path.join(DIR, `${slug}-vertical.mp4`) };
+
+// A check is over in seconds, and one before a recording is part of that run.
+const progress = new Progress({ dir: checkOnly ? null : DIR, run: o["speak-only"] ? "voice" : dry ? "dry run" : "video" });
+const checksFirst = !o["no-check"] && video.target.type === "web" && !recording.quick;
+const { gapMs = GAP_MS, leadMs = LEAD_MS, tailMs = TAIL_MS } = audience.pace;
+const takeMs = (lines) => lines.reduce((sum, l) => sum + l.ms + gapMs, leadMs + tailMs);
+
+// The steps of this run and how long each should take, for a take of `ms`.
+// `has` says what the run has already: its take, and the lines it must voice.
+function planSteps(ms, { taken = muxOnly, toSpeak = 0 } = {}) {
+  const timed = (id, key = `${id}.${quality.name}`) => ({ id, units: ms, key });
+  const makes = !o["speak-only"] && !dry;
+  progress.plan([
+    toSpeak && { id: "voice", units: toSpeak, key: `voice.${voice.narrator.model}` },
+    !o["speak-only"] && !taken && checksFirst && timed("check"),
+    !o["speak-only"] && !taken && (recording.quick ? timed("record") : { id: "record", ms: ms + 3000 }),
+    makes && audience.cards && timed("cards", `cards.${audience.name}.${quality.name}`),
+    makes && timed("render"),
+    makes && video.vertical && timed("vertical"),
+    makes && timed("review", `review.${audience.name}.${quality.name}`),
+  ].filter(Boolean));
+}
 
 // A clean dry run on the real clips, made from the same script, clips and
 // page, is the take this one would record again; the render uses it as it is.
@@ -154,8 +181,12 @@ async function checkFirst() {
 
 async function record(lines) {
   const key = takeKey(DIR, video, lines);
-  if (!dry && !o.fresh && (useCurrentTake(key) || useDryRun(key))) return;
-  if (!o["no-check"] && video.target.type === "web" && !recording.quick) await checkFirst();
+  if (!dry && !o.fresh && (useCurrentTake(key) || useDryRun(key))) return planSteps(takeMs(lines), { taken: true });
+  if (checksFirst) {
+    progress.start("check");
+    await checkFirst();
+  }
+  progress.start("record");
   const beats = require(path.join(DIR, "beats.js"));
   const framesDir = path.join(DIR, "frames");
   fs.rmSync(framesDir, { recursive: true, force: true });
@@ -198,6 +229,8 @@ async function ensureCards() {
   const want = cardLook(look, quality.scale);
   const have = timeline.cardLook === want && timeline.cardFiles?.length === (timeline.cards || []).length && timeline.cardFiles.every((f) => fs.existsSync(f));
   if (have) return;
+  const played = timeline.cards.reduce((ms, c) => ms + (c.first ? c.startMs : 0) + c.ms + 700, 1500);
+  progress.start("cards", played / Math.min(quality.cardsAtOnce, timeline.cards.length || 1));
   timeline.cardFiles = await renderTimelineCards(timeline, DIR, look, quality);
   timeline.cardLook = want;
   fs.writeFileSync(P.timeline, JSON.stringify(timeline, null, 2));
@@ -214,7 +247,7 @@ function mixFor(clips, totalMs, base = 0) {
 
 // The straight render of the take into `file`. Without `audio` it is picture
 // only and nearly lossless, for the edit to cut and encode once more.
-async function mux(lines, { file, audio = true }) {
+async function mux(lines, { file, audio = true, share = 1 }) {
   const timeline = JSON.parse(fs.readFileSync(P.timeline, "utf8"));
   const fit = fitLines(timeline, lines);
   for (const n of fit.notes) console.log(n);
@@ -223,13 +256,13 @@ async function mux(lines, { file, audio = true }) {
   const spoken = timeline.lines.map((t) => ({ ...t, line: lines.find((l) => l.id === t.id) })).filter((t) => !t.line.silent);
   const zooms = editZooms(timeline.zooms || [], video.zooms, (m) => console.log(m));
   if (zooms.some((z) => z.id)) console.log(`zooms: ${zooms.map((z) => z.id).join(" ")} (video.json "zooms" adjusts one by id)`);
-  const { out, zoom } = quality;
+  const { drawn: out, zoom } = quality;
   const box = frameBox(out, frame, zoom);
   const assets = await frameAssets(path.join(path.dirname(DIR), "_frame"), { out, frame: { ...frame, zoom }, box, look });
   const keys = video.keys === false ? [] : keyBadges(timeline.keys, { totalMs });
   const keyFiles = await renderKeyBadges(path.join(path.dirname(DIR), "_frame"), keys, { scale: quality.scale });
   if (keys.length) console.log(`keys: ${keys.length} badge(s) (video.json "keys": false leaves them out)`);
-  const graph = videoGraph({ ...assets, out, box, cards: timeline.cards || [], cardFiles: timeline.cardFiles || [], zooms: zoomsAt(zooms, quality), keys, keyFiles, totalMs, take: P.raw, captureIn });
+  const graph = videoGraph({ ...assets, out, size: OUT, box, cards: timeline.cards || [], cardFiles: timeline.cardFiles || [], zooms: zoomsAt(zooms, quality), keys, keyFiles, totalMs, take: P.raw, captureIn, cover: coverFor(frame) });
   const inputs = ["-i", P.raw, ...graph.inputs];
   let filter = graph.filter;
   const maps = ["-map", graph.label];
@@ -240,7 +273,7 @@ async function mux(lines, { file, audio = true }) {
     maps.push("-map", "[a]");
   }
   const argv = [
-    "-y", ...inputs,
+    ...inputs,
     "-filter_complex", filter,
     ...maps,
     ...encodeArgs(quality, { master: !audio }), "-pix_fmt", "yuv420p", "-r", "30", ...graph.tags,
@@ -249,10 +282,11 @@ async function mux(lines, { file, audio = true }) {
     "-movflags", "+faststart",
     "-f", "mp4", file,
   ];
-  const r = spawnSync("ffmpeg", argv, { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", maxBuffer: 1 << 26 });
-  if (r.status !== 0) {
+  try {
+    await ffmpeg(argv, { onTime: (ms) => progress.at((share * ms) / totalMs) });
+  } catch (e) {
     fs.rmSync(file, { force: true });
-    throw new Error(`ffmpeg failed (${r.error?.code || r.signal || `exit ${r.status}`}):\n${(r.stderr || "").slice(-2000)}`);
+    throw e;
   }
   return timeline;
 }
@@ -278,7 +312,7 @@ async function render(lines) {
   const straight = path.join(work, "straight.mp4");
   fs.mkdirSync(work, { recursive: true });
   try {
-    await mux(lines, { file: straight, audio: false });
+    await mux(lines, { file: straight, audio: false, share: 0.6 });
     const edited = await renderEdit({
       src: straight,
       out: part,
@@ -288,9 +322,9 @@ async function render(lines) {
       mix: (clips, totalMs) => mixFor(clips, totalMs),
       badgeDir: path.join(path.dirname(DIR), "_frame"),
       workDir: work,
-      size: quality.out,
-      badgeAt: { ...BADGE_AT, scale: quality.scale },
+      size: OUT,
       quality,
+      onProgress: (done) => progress.at(0.6 + 0.4 * done),
     });
     placeMp4(part);
     return edited;
@@ -316,6 +350,7 @@ async function makeVertical(lines) {
       video,
       look,
       box: frameBox(OUT, frame, ZOOM),
+      phone: frame.phone,
       captureIn,
       zooms: editZooms(taken.zooms || [], video.zooms),
       keys,
@@ -325,6 +360,7 @@ async function makeVertical(lines) {
       audioFrom: P.mp4,
       badgeDir: frameDir,
       quality,
+      onProgress: (done) => progress.at(done),
     });
     const landscape = Number(spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", P.mp4], { encoding: "utf8" }).stdout) * 1000;
     const off = Math.abs(made.ms - landscape);
@@ -345,7 +381,8 @@ function writeYoutube(list) {
   fs.writeFileSync(path.join(DIR, "youtube.txt"), `${text.join("\n")}\n`);
 }
 
-// Captions, chapters and the thumbnail beside the MP4, then the checks.
+// Captions, chapters and the thumbnail beside the MP4, then the checks this
+// quality has (quality.js checksOf).
 // `timeline` is the MP4's (edited when there is an edit), `taken` the take's,
 // and `vertical` the report's entry for the vertical cut, when there is one.
 // What a public upload would trip on goes into the report with the rest.
@@ -354,9 +391,11 @@ async function finish(lines, timeline, taken, vertical) {
   const caps = writeCaptions(srt, timeline, lines, video);
   console.log(`captions: ${caps.cues} -> ${srt}, ${caps.vtt}; transcript -> ${caps.transcript}`);
   const more = vertical ? [vertical] : [];
+  let marks = null;
   if (audience.chapters) {
     const spoken = Object.fromEntries(lines.filter((l) => l.words?.length).map((l) => [l.id, { last: l.words.at(-1).end * 1000 }]));
     const ch = chapters(timeline, video, spoken);
+    marks = ch.list;
     if (ch.list.length > 1) {
       fs.writeFileSync(path.join(DIR, "chapters.txt"), chaptersText(ch.list));
       console.log(`chapters: ${ch.list.map((c) => c.name).join(" | ")}`);
@@ -367,16 +406,32 @@ async function finish(lines, timeline, taken, vertical) {
       writeYoutube(ch.list);
     }
   }
+  const inside = embed({ mp4: P.mp4, srt: caps.cues ? srt : null, chapters: marks, totalMs: timeline.totalMs, language });
+  if (inside) {
+    console.log(`inside the MP4: ${inside.message}`);
+    more.push(inside);
+  }
   if (audience.name === "public" && youtubeTodo(video)) more.push({ level: "WARN", check: "youtube", message: 'video.json "youtube" still has TODO placeholders, and youtube.txt carries them' });
   const opener = (timeline.cards || []).find((c) => c.first && !c.hold);
   const thumbnail = video.cover || (audience.thumbnail && opener) ? await makeThumbnail(path.join(DIR, "thumbnail.jpg"), opener?.title || video.title, taken) : null;
-  runQa({ dir: DIR, mp4: P.mp4, raw: P.raw, timeline, video, quality: `${quality.name}, ${quality.out.width}x${quality.out.height}`, privacy: audience.privacy, lines, zooms: taken.zooms, thumbnail, more });
+  const checks = checksOf(quality, video);
+  if (checks !== "all") {
+    // An earlier render's report and sheet say nothing of this one.
+    fs.rmSync(path.join(DIR, "qa"), { recursive: true, force: true });
+    if (vertical?.level === "WARN") console.log(`vertical: ${vertical.message}`);
+    console.log(checks === "none"
+      ? `checks: none at ${quality.name} quality, so the screen was not read for your own details, email addresses or error text; normal and high do that`
+      : `checks: ${quality.name} quality only reads the screen, since video.json has "hide" terms`);
+    if (checks === "none") return;
+  }
+  runQa({ dir: DIR, mp4: P.mp4, raw: P.raw, timeline, video, quality: quality.name, screenOnly: checks === "screen", privacy: audience.privacy, lines, zooms: taken.zooms, thumbnail, more });
 }
 
 // thumbnail.jpg: video.json's "cover" as written, "card" for the opening
 // card's words alone, and otherwise those words beside the window at the
-// take's best still (coverpick.js). `taken` is the take's timeline. Returns
-// what it drew, for the report.
+// take's best still (coverpick.js). Finding that still reads the text of many,
+// so a quality without checks has the card's words alone too. `taken` is the
+// take's timeline. Returns what it drew, for the report.
 async function makeThumbnail(file, words, taken) {
   const draw = (cover) => renderCover({ cover, raw: P.raw, timeline: taken, frame, file, captureIn, look });
   let made;
@@ -386,6 +441,9 @@ async function makeThumbnail(file, words, taken) {
   } else if (video.cover) {
     await draw(video.cover);
     made = { file, from: "video.json cover", cover: video.cover };
+  } else if (!quality.checks) {
+    await renderThumbnail(words, file, OUT, look);
+    made = { file, from: `the opening card, at ${quality.name} quality` };
   } else {
     const zooms = editZooms(taken.zooms || [], video.zooms);
     let picked = null;
@@ -414,6 +472,8 @@ async function makeThumbnail(file, words, taken) {
 function voiceNote() {
   console.log(`voice: ${NARRATOR}${voice.narrator.kept ? ' (kept from this video\'s clips; "voice" in video.json or --respeak changes it)' : ""}`);
   if (voice.narrator.engine === "local") console.log(BETTER_VOICE);
+  const stops = stopNote({ voice: video.voice, audioDir });
+  if (stops) console.log(stops);
 }
 
 (async () => {
@@ -427,33 +487,46 @@ function voiceNote() {
   }
   const wrongLanguage = languageProblem(video.language);
   if (wrongLanguage) throw new Error(wrongLanguage);
-  const lines = await voice.prepare(video.narration, { dry: dry || checkOnly, cachedOnly: muxOnly }).finally(() => voice.release());
+  const toSpeak = dry || checkOnly || muxOnly ? 0 : voice.unspoken(video.narration);
+  let spoken = 0;
+  if (toSpeak) {
+    planSteps(takeMs(video.narration.map((l) => ({ ms: l.text ? l.text.split(/\s+/).length * wordMs(language) : l.ms ?? 3000 }))), { toSpeak });
+    progress.start("voice");
+  }
+  const lines = await voice.prepare(video.narration, { dry: dry || checkOnly, cachedOnly: muxOnly, onLine: (had) => had || progress.at(++spoken / toSpeak) }).finally(() => voice.release());
   if (checkOnly) {
     process.exitCode = await check(lines);
     return runTeardown();
   }
   if (o["speak-only"]) {
-    const { gapMs = GAP_MS, leadMs = LEAD_MS, tailMs = TAIL_MS } = audience.pace;
-    const ms = lines.reduce((sum, l) => sum + l.ms + gapMs, leadMs + tailMs);
-    console.log(`about ${(ms / 1000).toFixed(1)} s in all; a dry run now uses these lengths`);
+    console.log(`about ${(takeMs(lines) / 1000).toFixed(1)} s in all; a dry run now uses these lengths`);
+    progress.end("done");
     return voiceNote();
   }
+  planSteps(takeMs(lines), { toSpeak });
   if (!muxOnly) await record(lines);
-  if (dry) return;
+  if (dry) return progress.end("done");
   look = lookOf(video.look, DIR);
   if (look.brand) console.log(`look: video.json "look" (${Object.keys(video.look).join(", ")})`);
-  const short = lacks(JSON.parse(fs.readFileSync(P.timeline, "utf8")), recording);
-  console.log(`quality: ${quality.name}, ${quality.out.width}x${quality.out.height}${short ? `, though this take ${short}; a run without --mux-only records it for ${quality.name} quality` : ""}`);
+  const current = JSON.parse(fs.readFileSync(P.timeline, "utf8"));
+  quality = qualityOf(video, current);
+  const short = lacks(current, recording);
+  console.log(`quality: ${quality.name}${short ? `, though this take ${short}; a run without --mux-only records it for ${quality.name} quality` : ""}`);
   await ensureCards();
+  progress.start("render");
   const timeline = await render(lines);
+  if (video.vertical) progress.start("vertical");
   const vertical = video.vertical ? await makeVertical(lines) : null;
+  progress.start("review");
   const taken = JSON.parse(fs.readFileSync(P.timeline, "utf8"));
   await finish(lines, timeline, taken, vertical);
+  progress.end("done");
   voiceNote();
   if (vertical && vertical.level !== "FAIL") console.log(`vertical -> ${P.vertical}`);
   console.log(`done -> ${P.mp4}`);
 })().catch(async (e) => {
   console.error(e.stack && !/^Error: /.test(String(e)) ? e.stack : e.message || e);
+  progress.end("failed", e);
   await runTeardown();
   process.exit(1);
 });

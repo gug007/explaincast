@@ -5,7 +5,8 @@
 // is mixed again with every clip at its new time.
 const fs = require("fs");
 const path = require("path");
-const { execFileSync, spawnSync } = require("child_process");
+const { execFileSync } = require("child_process");
+const { ffmpeg } = require("./ffmpeg");
 const { MASTER_OUT, MASTER_TAGS } = require("./compose");
 const { encodeArgs, qualityOf } = require("./quality");
 
@@ -92,25 +93,19 @@ function editTimeline(timeline, placed) {
   };
 }
 
-function ffmpeg(args) {
-  const r = spawnSync("ffmpeg", ["-y", "-v", "error", ...args], { encoding: "utf8", maxBuffer: 1 << 26 });
-  if (r.status !== 0) throw new Error(`ffmpeg failed:\n${r.stderr.slice(-2000)}`);
-}
-
 function frameCount(file) {
   const out = execFileSync("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", file], { encoding: "utf8" });
   return Number(out.trim());
 }
 
-// The "4×" pill, drawn once per speed and size in the frame cache beside the
-// videos.
-async function badge(dir, speed, size = 1) {
-  const file = path.join(dir, `badge-${speed}x${size === 1 ? "" : `@${size}`}.png`);
+// The "4×" pill, drawn once per speed in the frame cache beside the videos.
+async function badge(dir, speed) {
+  const file = path.join(dir, `badge-${speed}x.png`);
   if (fs.existsSync(file)) return file;
   const { chromium, CHROME } = require("./browser");
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 260, height: 104 }, deviceScaleFactor: 2 * size });
+    const page = await browser.newPage({ viewport: { width: 260, height: 104 }, deviceScaleFactor: 2 });
     await page.setContent(`<!doctype html><style>
       html, body { margin: 0; background: transparent; }
       .pill { position: absolute; inset: 10px; border-radius: 42px; background: rgba(235, 229, 217, 0.96); box-shadow: 0 6px 22px rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; gap: 14px; font: 700 44px/1 -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #141414; }
@@ -127,27 +122,27 @@ async function badge(dir, speed, size = 1) {
 // Cuts `src` (the straight render) into `out`. `mix(clips, totalMs)` returns
 // the soundtrack's { inputs, filter } ending in [a]; `clips` are the voiced
 // lines ({ id, wav }) by id. `badgeAt` places the speed-up badge (BADGE_AT)
-// and `quality` (quality.js) sets the encode.
+// and `quality` (quality.js) sets the encode. `onProgress` is told how far it
+// is, from 0 to 1.
 // Returns the edited timeline.
-async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, workDir, size, badgeAt = BADGE_AT, quality = qualityOf({}), log = console.log }) {
+async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, workDir, size, badgeAt = BADGE_AT, quality = qualityOf({}), onProgress = () => {}, log = console.log }) {
   fs.mkdirSync(workDir, { recursive: true });
   const segments = [];
+  const planned = (cuts) => cuts.reduce((ms, c) => ms + (c.toMs - c.fromMs) / c.speed, 0);
   for (const [i, c] of plan.cuts.entries()) {
     const file = path.join(workDir, `${String(i).padStart(2, "0")}-${c.kind}.mp4`);
     const args = ["-ss", (c.fromMs / 1000).toFixed(6), "-to", (c.toMs / 1000).toFixed(6), "-i", src];
     let graph = `[0:v]setpts=(PTS-STARTPTS)/${c.speed}${c.speed > 1 ? `,fps=${FPS}` : ""}`;
     if (c.speed > 1) {
-      // Drawn bigger for a bigger picture, never blown up.
-      const drawn = Math.max(1, badgeAt.scale ?? 1);
-      const shrink = (badgeAt.scale ?? 1) / drawn;
-      args.push("-loop", "1", "-i", await badge(badgeDir, c.speed, drawn));
+      args.push("-loop", "1", "-i", await badge(badgeDir, c.speed));
       const x = Math.round(size.width * badgeAt.x);
       const y = Math.round(size.height * badgeAt.y);
-      const scale = shrink === 1 ? "" : `scale=iw*${shrink}:ih*${shrink},`;
+      const scale = (badgeAt.scale ?? 1) === 1 ? "" : `scale=iw*${badgeAt.scale}:ih*${badgeAt.scale},`;
       graph += `[sp];[1:v]${scale}format=rgba,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[b];[sp][b]overlay=x=${x}-overlay_w/2:y=${y}-overlay_h/2:shortest=1`;
     }
     graph += `,${MASTER_OUT}[v]`;
-    ffmpeg([...args, "-filter_complex", graph, "-map", "[v]", "-an", ...encodeArgs(quality), "-r", String(FPS), ...MASTER_TAGS, "-video_track_timescale", "15360", file]);
+    const before = planned(plan.cuts.slice(0, i));
+    await ffmpeg([...args, "-filter_complex", graph, "-map", "[v]", "-an", ...encodeArgs(quality), "-r", String(FPS), ...MASTER_TAGS, "-video_track_timescale", "15360", file], { onTime: (ms) => onProgress((before + ms) / planned(plan.cuts)) });
     segments.push({ ...c, file, outMs: (frameCount(file) * 1000) / FPS });
   }
   const placed = layout(segments);
@@ -156,14 +151,14 @@ async function renderEdit({ src, out, plan, timeline, clips, mix, badgeDir, work
   const voiced = edited.lines.filter((l) => byId.get(l.id)?.wav).map((l) => ({ id: l.id, wav: byId.get(l.id).wav, startMs: l.startMs }));
   const sound = mix(voiced, edited.totalMs);
   const audio = path.join(workDir, "soundtrack.wav");
-  ffmpeg([...sound.inputs, "-filter_complex", sound.filter, "-map", "[a]", "-t", (edited.totalMs / 1000).toFixed(3), "-ar", "48000", audio]);
+  await ffmpeg([...sound.inputs, "-filter_complex", sound.filter, "-map", "[a]", "-t", (edited.totalMs / 1000).toFixed(3), "-ar", "48000", audio]);
   const list = path.join(workDir, "segments.txt");
   fs.writeFileSync(list, segments.map((s) => `file '${s.file.replace(/'/g, "'\\''")}'`).join("\n") + "\n");
-  ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-i", audio, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", (edited.totalMs / 1000).toFixed(3), "-movflags", "+faststart", "-f", "mp4", out]);
+  await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-i", audio, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", (edited.totalMs / 1000).toFixed(3), "-movflags", "+faststart", "-f", "mp4", out]);
   for (const c of placed) {
     if (c.kind === "wait") log(`edit: the wait after "${c.after}" plays at ${c.speed}x (${((c.toMs - c.fromMs) / 1000).toFixed(1)} s -> ${(c.outMs / 1000).toFixed(1)} s)`);
   }
   return edited;
 }
 
-module.exports = { BADGE_AT, planEdit, layout, mapTime, editTimeline, renderEdit };
+module.exports = { planEdit, layout, mapTime, editTimeline, renderEdit };

@@ -4,11 +4,14 @@
 // of the window follows the pointer and pushes in where the take zooms; under
 // that the narration runs as big captions with the spoken word lit. Cards fill
 // the screen as they do in the landscape cut. Everything that matters stays
-// clear of the bands the apps cover with their own buttons and text.
+// clear of the bands the apps cover with their own buttons and text. A phone's
+// screen (phone.js) is the shape of the picture, so it fills it instead, with
+// no title over it, and slides up and down with the finger.
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const { execFileSync, spawnSync } = require("child_process");
+const { execFileSync } = require("child_process");
+const { ffmpeg } = require("./ffmpeg");
 const { track, toFrames } = require("./keyframes");
 const { FPS, MASTER_OUT, MASTER_TAGS } = require("./compose");
 const { CARD_FADE_MS, OPEN_LIFT, POOLS_AT_REST } = require("./overlay");
@@ -28,26 +31,47 @@ const LIT = "#ffd84d";
 // middle, and not for less than `minPx` of the normal picture; a move lasts the glide
 // plus `extraMs`, `minMs` at least.
 const FOLLOW = { band: 0.3, minPx: 120, extraMs: 150, minMs: 600 };
+// Between the apps' own band at the top, where the phone's status bar goes, and
+// the captions: what the finger works on is kept there, about its middle, and
+// the end of the page can slide up to where it ends.
+const CLEAR = { mid: 800, bottom: 1450 };
+
 const HOLD = "loop=loop=-1:size=1";
 
 const sec = (ms) => (ms / 1000).toFixed(3);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-// Pure: where the square looks over time, as keys ({ startMs, ms, cx, cy,
+// Pure: the part of the take (`cap`, its size) the picture shows at a time, in
+// the take's pixels: `w` by `h`, what it looks at `eye` of the way down it.
+// `below` is how far past the take's end it may slide and `reach` how far the
+// pointer strays before it follows. A phone's screen is this large already, so
+// a zoom there only slides to its target (`zooms`).
+function squareView(cap) {
+  const side = Math.min(cap.w, cap.h);
+  return { w: side, h: side, eye: 0.5, below: 0, reach: { x: side * FOLLOW.band, y: side * FOLLOW.band }, zooms: true, from: { x: cap.w / 2, y: cap.h / 2 } };
+}
+function phoneView(cap) {
+  const px = cap.w / SIZE.width;
+  const h = 2 * Math.round((SIZE.height * px) / 2);
+  return { w: cap.w, h, eye: CLEAR.mid / SIZE.height, below: 2 * Math.round(((SIZE.height - CLEAR.bottom) * px) / 2), reach: { x: Infinity, y: h * FOLLOW.band }, zooms: false, from: { x: cap.w / 2, y: 0 } };
+}
+
+// Pure: where the picture looks over time, as keys ({ startMs, ms, cx, cy,
 // scale }) in the take's pixels. `moves` (the pointer's glides) and `zooms`
 // are in the landscape picture's pixels at no zoom, `box` is where the take
-// sits in that picture and `cap` is the take's size. The square follows the
+// sits in that picture and `cap` is the take's size. The view follows the
 // pointer once it strays from the middle; a zoom holds it on its target at
 // the zoom's scale, and a zoom out hands it back to the pointer.
-function cameraKeys({ moves = [], zooms = [], cap, box }) {
-  const side = Math.min(cap.w, cap.h);
+function cameraKeys({ moves = [], zooms = [], cap, box, view = squareView(cap) }) {
   const minPx = (FOLLOW.minPx * cap.w) / box.w;
   const toCap = (x, y) => ({ x: ((x - box.x) * cap.w) / box.w, y: ((y - box.y) * cap.h) / box.h });
-  const inside = (p) => ({ cx: clamp(p.x, side / 2, cap.w - side / 2), cy: clamp(p.y, side / 2, cap.h - side / 2) });
+  const above = view.h * view.eye;
+  const inside = (p) => ({ cx: clamp(p.x, view.w / 2, cap.w - view.w / 2), cy: clamp(p.y, above, cap.h + view.below - view.h + above) });
   const events = [...moves.map((m) => ({ kind: "move", ...m })), ...zooms.map((z) => ({ kind: "zoom", ...z }))].sort((a, b) => a.startMs - b.startMs);
   const keys = [];
-  let at = { cx: cap.w / 2, cy: cap.h / 2 };
+  const start = inside(view.from);
+  let at = start;
   let pointer = null;
   let zoomed = false;
   for (const e of events) {
@@ -55,36 +79,42 @@ function cameraKeys({ moves = [], zooms = [], cap, box }) {
       zoomed = e.scale > 1;
       const c = zoomed ? toCap(e.cx, e.cy) : null;
       at = zoomed ? { cx: c.x, cy: c.y } : inside(pointer || { x: at.cx, y: at.cy });
-      keys.push({ startMs: e.startMs, ms: e.ms, ...at, scale: zoomed ? e.scale : 1 });
+      keys.push({ startMs: e.startMs, ms: e.ms, ...at, scale: zoomed && view.zooms ? e.scale : 1 });
+      continue;
+    }
+    if (e.home) {
+      if (!zoomed && at.cy !== start.cy) keys.push({ startMs: e.startMs, ms: Math.max(FOLLOW.minMs, e.ms), ...(at = start), scale: 1 });
       continue;
     }
     pointer = toCap(e.x, e.y);
     if (zoomed) continue;
-    const reach = side * FOLLOW.band;
-    if (Math.abs(pointer.x - at.cx) <= reach && Math.abs(pointer.y - at.cy) <= reach) continue;
+    if (Math.abs(pointer.x - at.cx) <= view.reach.x && Math.abs(pointer.y - at.cy) <= view.reach.y) continue;
     const next = inside(pointer);
     if (Math.abs(next.cx - at.cx) < minPx && Math.abs(next.cy - at.cy) < minPx) continue;
     at = next;
     keys.push({ startMs: e.startMs, ms: Math.max(FOLLOW.minMs, e.ms + FOLLOW.extraMs), ...at, scale: 1 });
   }
-  return { side, keys };
+  return { view, start, keys };
 }
 
-// The take as the square window: cropped to a square that eases along with
-// the keys, and pushed in with zoompan wherever a key zooms.
-function cameraFilter({ side, keys, cap, captureIn }) {
+// The take as the view shows it: cropped to a part that eases along with the
+// keys, and pushed in with zoompan wherever a key zooms. `mask` is the input
+// with the shape of a phone's screen, which moves with it.
+function cameraFilter({ view, start, keys, cap, captureIn, mask = null }) {
   const f = toFrames(keys, FPS);
-  const along = (n) => ({ cx: track(f, cap.w / 2, (k) => k.cx, n), cy: track(f, cap.h / 2, (k) => k.cy, n) });
-  const corner = ({ cx, cy }) => ({ x: `clip(${cx}-${side / 2},0,${cap.w - side})`, y: `clip(${cy}-${side / 2},0,${cap.h - side})` });
+  const above = view.h * view.eye;
+  const along = (n) => ({ cx: track(f, start.cx, (k) => k.cx, n), cy: track(f, start.cy, (k) => k.cy, n) });
+  const corner = ({ cx, cy }) => ({ x: `clip(${cx}-${view.w / 2},0,${cap.w - view.w})`, y: `clip(${cy}-${above},0,${cap.h + view.below - view.h})` });
   const c = corner(along("n"));
-  const crop = `fps=${FPS},crop=${side}:${side}:'${c.x}':'${c.y}'`;
-  if (!keys.some((k) => k.scale > 1)) return `${crop},scale=${WIN.size}:${WIN.size}:${captureIn},format=rgba`;
+  const crop = `crop=${view.w}:${view.h}:'${c.x}':'${c.y}'`;
+  if (mask) return `fps=${FPS},scale=${cap.w}:${cap.h}:${captureIn},format=rgba[screen];[${mask}:v]format=gray,${HOLD}[shape];[screen][shape]alphamerge,pad=${cap.w}:${cap.h + view.below}:0:0:color=black@0,${crop},scale=${SIZE.width}:${SIZE.height}`;
+  if (!keys.some((k) => k.scale > 1)) return `fps=${FPS},${crop},scale=${WIN.size}:${WIN.size}:${captureIn},format=rgba`;
   const a = along("in");
   const o = corner(a);
   const z = track(f, 1, (k) => k.scale, "in");
   const x = `clip((${a.cx})-(${o.x})-iw/zoom/2,0,iw-iw/zoom)`;
   const y = `clip((${a.cy})-(${o.y})-ih/zoom/2,0,ih-ih/zoom)`;
-  return `${crop},scale=${side}:${side}:${captureIn},format=rgba,zoompan=z='${z}':x='${x}':y='${y}':d=1:s=${WIN.size}x${WIN.size}:fps=${FPS}`;
+  return `fps=${FPS},${crop},scale=${view.w}:${view.h}:${captureIn},format=rgba,zoompan=z='${z}':x='${x}':y='${y}':d=1:s=${WIN.size}x${WIN.size}:fps=${FPS}`;
 }
 
 // Pure: what the line above the title says over time ({ startMs, ms, text,
@@ -164,14 +194,24 @@ async function drawStills(dir, items) {
   return files;
 }
 
-// The canvas with the title and the window's shadow, and the window's mask.
-function backdrop({ title, look }) {
+// The canvas with the title and the window's shadow, and the window's mask. A
+// phone's screen fills the canvas, so it has neither, and its mask is the
+// screen's own (`cap`), rounded at its end.
+function backdrop({ title, look, phone, cap }) {
   const pools = look.pools ? `<div id="pools"></div>` : "";
   const fit = `<script>window.fit=()=>{const h=document.querySelector("h1");let s=${TITLE.font};const lines=()=>Math.round(h.getBoundingClientRect().height/(s*1.02));while(s>44&&(h.getBoundingClientRect().bottom>${TITLE.bottom}||lines()>3||h.scrollWidth>h.clientWidth+1)){s-=4;h.style.fontSize=s+"px"}}</script>`;
+  const canvas = `body{background:${look.canvas}}
+     #pools{position:absolute;inset:-20%;filter:blur(60px);background:${look.pools};transform:${POOLS_AT_REST};opacity:.6}`;
+  if (phone) {
+    const round = (phone.radius * cap.w) / phone.width;
+    return [
+      { html: doc(pools, canvas, SIZE.width, SIZE.height), w: SIZE.width, h: SIZE.height },
+      { html: doc("<div></div>", `body{background:#000}div{position:absolute;inset:0;border-radius:0 0 ${round}px ${round}px;background:#fff}`, cap.w, cap.h), w: cap.w, h: cap.h },
+    ];
+  }
   const bg = doc(
     `${pools}<h1>${esc(title)}</h1><div class="win"></div>${fit}`,
-    `${look.fontFace}body{background:${look.canvas}}
-     #pools{position:absolute;inset:-20%;filter:blur(60px);background:${look.pools};transform:${POOLS_AT_REST};opacity:.6}
+    `${look.fontFace}${canvas}
      h1{position:absolute;left:64px;right:64px;top:${TITLE.top}px;margin:0;color:${look.ink};font:600 ${TITLE.font}px/1.02 ${look.font};letter-spacing:-0.02em;text-wrap:balance}
      .win{position:absolute;left:${WIN.x}px;top:${WIN.y}px;width:${WIN.size}px;height:${WIN.size}px;border-radius:${WIN.radius}px;box-shadow:0 0 0 2px rgba(0,0,0,.10),0 48px 100px -36px rgba(0,0,0,.5),0 12px 30px -12px rgba(0,0,0,.25)}`,
     SIZE.width,
@@ -253,20 +293,15 @@ function probe(file, entries) {
   return execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "csv=p=0", file], { encoding: "utf8" }).trim();
 }
 
-function ffmpeg(args) {
-  const r = spawnSync("ffmpeg", ["-y", "-v", "error", ...args], { encoding: "utf8", maxBuffer: 1 << 26 });
-  if (r.status !== 0) throw new Error(`ffmpeg failed (${r.error?.code || r.signal || `exit ${r.status}`}):\n${(r.stderr || "").slice(-2000)}`);
-}
-
 // Renders `file` from the take (`take`, its `timeline`, in take time). `box`
 // is where the take sits in the landscape picture, `zooms` its zooms as the
 // landscape cut plays them, `keys` and `keyFiles` its key badges. Without an
 // edit the sound is the landscape MP4's (`audioFrom`); with one (`plan`, see
 // edit.js) the picture is cut the same way and `mix` mixes the sound again.
-// 1080x1920 is what the apps play, so it is that size at every `quality`
-// (quality.js), which sets the encode.
+// `quality` (quality.js) sets the encode, and `onProgress` is told how far that
+// is, from 0 to 1.
 // Returns { file, ms }.
-async function renderVertical({ dir, file, take, timeline, lines, video, look, box, captureIn, zooms = [], keys = [], keyFiles = [], plan = null, mix, audioFrom, badgeDir, quality, log = console.log }) {
+async function renderVertical({ dir, file, take, timeline, lines, video, look, box, phone = null, captureIn, zooms = [], keys = [], keyFiles = [], plan = null, mix, audioFrom, badgeDir, quality, onProgress = () => {}, log = console.log }) {
   const work = path.join(dir, ".vertical");
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });
@@ -275,8 +310,8 @@ async function renderVertical({ dir, file, take, timeline, lines, video, look, b
     const totalMs = timeline.totalMs;
     const [capW, capH] = probe(take, "stream=width,height").split(",").map(Number);
     const cap = { w: capW, h: capH };
-    if (!timeline.moves) log("vertical: this take has no pointer path (it was recorded before the vertical cut could follow one), so the square stays in the middle except on zooms; --fresh records one");
-    const camera = cameraKeys({ moves: timeline.moves, zooms, cap, box });
+    if (!timeline.moves) log("vertical: this take has no pointer path (it was recorded before the vertical cut could follow one), so the picture stays where it starts except on zooms; --fresh records one");
+    const camera = cameraKeys({ moves: timeline.moves, zooms, cap, box, view: phone ? phoneView(cap) : squareView(cap) });
 
     const cards = timeline.cards || [];
     const opener = cards.find((c) => c.first && !c.hold);
@@ -284,12 +319,12 @@ async function renderVertical({ dir, file, take, timeline, lines, video, look, b
     const silentEnd = outro && !(video.narration || []).find((n) => n.id === outro.id)?.text ? outro.startMs : totalMs;
     // The opening chapter that only the start makes ("Intro") goes unnamed.
     const list = chapterMarks(timeline, video).filter((c) => c.from !== "start" || video.narration?.[0]?.chapter);
-    const marks = eyebrows({ list, brand: video.brand, endMs: silentEnd });
+    const marks = phone ? [] : eyebrows({ list, brand: video.brand, endMs: silentEnd });
     const shots = captionShots(buildCues(timeline, lines));
 
     const stills = path.join(work, "stills");
     const [bgFile, maskFile, blank, ...rest] = await drawStills(stills, [
-      ...backdrop({ title: opener?.title || video.title, look }),
+      ...backdrop({ title: opener?.title || video.title, look, phone, cap }),
       { html: doc("", "", SIZE.width, CAPTION.h), w: SIZE.width, h: CAPTION.h },
       ...marks.map((m) => eyebrowHtml(m, look)),
       ...shots.map(captionHtml),
@@ -310,11 +345,11 @@ async function renderVertical({ dir, file, take, timeline, lines, video, look, b
     const maskIn = add("-framerate", String(FPS), "-i", maskFile);
     const capIn = add("-f", "concat", "-safe", "0", "-i", capList);
     const parts = [
-      `[0:v]${cameraFilter({ ...camera, cap, captureIn })}[w0]`,
-      `[${maskIn}:v]format=gray,${HOLD}[m]`,
-      `[w0][m]alphamerge[w]`,
+      ...(phone
+        ? [`[0:v]${cameraFilter({ ...camera, cap, captureIn, mask: maskIn })}[w]`]
+        : [`[0:v]${cameraFilter({ ...camera, cap, captureIn })}[w0]`, `[${maskIn}:v]format=gray,${HOLD}[m]`, `[w0][m]alphamerge[w]`]),
       `[${bgIn}:v]format=rgba,${HOLD}[bg]`,
-      `[bg][w]overlay=x=${WIN.x}:y=${WIN.y}:eof_action=repeat[v0]`,
+      `[bg][w]overlay=x=${phone ? 0 : WIN.x}:y=${phone ? 0 : WIN.y}:eof_action=repeat[v0]`,
     ];
     let last = "v0";
     // A still laid over the picture from `startMs` for `ms`, eased in and out.
@@ -359,14 +394,14 @@ async function renderVertical({ dir, file, take, timeline, lines, video, look, b
     if (plan) {
       // Nearly lossless, since the edit encodes it once more.
       const straight = path.join(work, "straight.mp4");
-      ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", ...encode, "-an", "-t", sec(totalMs), "-f", "mp4", straight]);
+      await ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", ...encode, "-an", "-t", sec(totalMs), "-f", "mp4", straight], { onTime: (ms) => onProgress((0.6 * ms) / totalMs) });
       const { renderEdit } = require("./edit");
       // A wait has nothing said, so its badge goes where the captions would be.
       const badgeAt = { x: 0.5, y: CAPTION.mid / SIZE.height, scale: KEYS.scale };
-      await renderEdit({ src: straight, out: part, plan, timeline, clips: lines, mix, badgeDir, workDir: path.join(work, "edit"), size: SIZE, badgeAt, quality, log: () => {} });
+      await renderEdit({ src: straight, out: part, plan, timeline, clips: lines, mix, badgeDir, workDir: path.join(work, "edit"), size: SIZE, badgeAt, quality, onProgress: (done) => onProgress(0.6 + 0.4 * done), log: () => {} });
     } else {
       const audioIn = add("-i", audioFrom);
-      ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", "-map", `${audioIn}:a`, ...encode, "-c:a", "copy", "-t", sec(totalMs), "-movflags", "+faststart", "-f", "mp4", part]);
+      await ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", "-map", `${audioIn}:a`, ...encode, "-c:a", "copy", "-t", sec(totalMs), "-movflags", "+faststart", "-f", "mp4", part], { onTime: (ms) => onProgress(ms / totalMs) });
     }
     fs.renameSync(part, file);
     const ms = Math.round(Number(probe(file, "format=duration").split("\n")[0]) * 1000);
@@ -377,4 +412,4 @@ async function renderVertical({ dir, file, take, timeline, lines, video, look, b
   }
 }
 
-module.exports = { SIZE, WIN, cameraKeys, eyebrows, phrases, captionShots, renderVertical };
+module.exports = { SIZE, WIN, cameraKeys, phoneView, eyebrows, phrases, captionShots, renderVertical };

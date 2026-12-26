@@ -248,9 +248,10 @@ function takeChecks({ warnings = [], notes = [] }) {
 // `raw` is the take's capture; on an edited cut its clock is the take's, not
 // the cut's. `privacy` is how a name on screen counts for this audience.
 // `thumbnail` (optional) says which picture became thumbnail.jpg and why, for
-// the report, and `quality` what level and size the MP4 is; `more` holds
-// checks made while rendering, such as the chapters.
-function runQa({ dir, mp4, raw, timeline, video, quality, privacy = "FAIL", lines = [], zooms, thumbnail, more = [], log = console.log }) {
+// the report, and `quality` the level the MP4 was made at; `more` holds
+// checks made while rendering, such as the chapters. `screenOnly` reads the
+// screen and leaves out the rest, the contact sheet too.
+function runQa({ dir, mp4, raw, timeline, video, quality, screenOnly = false, privacy = "FAIL", lines = [], zooms, thumbnail, more = [], log = console.log }) {
   const qaDir = path.join(path.dirname(mp4), "qa");
   fs.mkdirSync(qaDir, { recursive: true });
   const checks = [];
@@ -259,13 +260,9 @@ function runQa({ dir, mp4, raw, timeline, video, quality, privacy = "FAIL", line
   } catch (e) {
     checks.push({ level: "FAIL", check: "screen", message: `the screen could not be read, so nothing was checked for names or errors: ${e.message}` });
   }
-  checks.push(...takeChecks(timeline));
-  checks.push(...voiceCheck(lines, video.pronounce));
-  checks.push(...deadAir(timeline));
-  checks.push(...loudnessCheck(mp4));
-  checks.push(...more);
+  if (!screenOnly) checks.push(...takeChecks(timeline), ...voiceCheck(lines, video.pronounce), ...deadAir(timeline), ...loudnessCheck(mp4), ...more);
   const sheetFile = path.join(qaDir, "sheet.jpg");
-  const tiles = sheet(mp4, moments(timeline, video, zooms), sheetFile);
+  const tiles = screenOnly ? [] : sheet(mp4, moments(timeline, video, zooms), sheetFile);
   const report = {
     video: path.basename(dir),
     mp4,

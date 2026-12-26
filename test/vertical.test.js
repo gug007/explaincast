@@ -4,7 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { cameraKeys, eyebrows, phrases, captionShots } = require("../skills/explaincast/scripts/lib/vertical");
+const { cameraKeys, phoneView, eyebrows, phrases, captionShots } = require("../skills/explaincast/scripts/lib/vertical");
 const { chapterMarks } = require("../skills/explaincast/scripts/lib/chapters");
 const { checkVideo } = require("../skills/explaincast/scripts/lib/lint");
 const { Stage } = require("../skills/explaincast/scripts/lib/stage");
@@ -15,8 +15,8 @@ const box = { x: 180, y: 100, w: 2200, h: 1240 };
 const at = (x, y) => ({ x: x + box.x, y: y + box.y });
 
 test("the square stays put while the pointer works near its middle", () => {
-  const { side, keys } = cameraKeys({ moves: [{ startMs: 1000, ms: 600, ...at(1200, 400) }], cap, box });
-  assert.strictEqual(side, 1240);
+  const { view, keys } = cameraKeys({ moves: [{ startMs: 1000, ms: 600, ...at(1200, 400) }], cap, box });
+  assert.deepStrictEqual([view.w, view.h], [1240, 1240]);
   assert.deepStrictEqual(keys, []);
 });
 
@@ -43,6 +43,32 @@ test("a zoom holds the square on its target, and a zoom out hands it back to the
 
 test("a take without a pointer path keeps the square in the middle", () => {
   assert.deepStrictEqual(cameraKeys({ cap, box }).keys, []);
+});
+
+test("a phone's screen follows the finger down, only slides for a zoom, and goes back up when a tap opens another screen", () => {
+  const phone = { w: 1170, h: 2532 };
+  const at = (x, y) => ({ x, y });
+  const view = phoneView(phone);
+  assert.deepStrictEqual([view.w, view.h], [1170, 2080], "the picture's shape, as wide as the screen");
+  const { start, keys } = cameraKeys({
+    cap: phone,
+    box: { x: 0, y: 0, ...phone },
+    view,
+    moves: [
+      { startMs: 1000, ms: 750, ...at(1100, 700) },
+      { startMs: 3000, ms: 750, ...at(1000, 2450) },
+      { startMs: 5000, ms: 500, home: true },
+      { startMs: 6000, ms: 500, home: true },
+    ],
+    zooms: [{ startMs: 7000, ms: 700, scale: 1.8, cx: 600, cy: 1200 }, { startMs: 9000, ms: 700, scale: 1, cx: 585, cy: 1266 }],
+  });
+  assert.strictEqual(Math.round(start.cy - view.h * view.eye), 0, "it starts at the top");
+  assert.deepStrictEqual(keys.map((k) => [k.startMs, k.scale]), [[3000, 1], [5000, 1], [7000, 1], [9000, 1]]);
+  const top = keys[0].cy - view.h * view.eye;
+  const captionsAt = top + (1450 / 1920) * view.h;
+  assert.ok(Math.abs(captionsAt - phone.h) < 2, "the end of the screen stops where the captions start");
+  assert.strictEqual(keys[1].cy, start.cy);
+  assert.strictEqual(keys[2].cy, 1200);
 });
 
 test("the line above the title names the brand, then each chapter by number", () => {

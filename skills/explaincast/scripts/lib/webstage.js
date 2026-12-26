@@ -11,6 +11,7 @@ const { ZOOM } = require("./layout");
 const { OVERLAY_CSS, CURSOR_SVG, HOTSPOT, installStage } = require("./overlay");
 const { mockRoutes } = require("./fixtures");
 const { qualityOf } = require("./quality");
+const { drawBar, barGraph, emulate, finger, FINGER, installFinger, topOfPage } = require("./phone");
 
 const KEY_NAMES = { cmd: "Meta", shift: "Shift", alt: "Alt", ctrl: "Control", return: "Enter", enter: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: "Space", delete: "Backspace", down: "ArrowDown", up: "ArrowUp" };
 
@@ -103,6 +104,33 @@ function watchTimers(soonMs) {
   window.__lcTimers = () => due.size > 0;
 }
 
+// In the page: the stylesheets it is still waiting for. One that failed to
+// load has a `sheet` too, so it is not among them.
+function pendingStyles() {
+  return [...document.querySelectorAll('link[rel~="stylesheet" i]')]
+    .filter((l) => l.href && !l.sheet && !l.disabled && !l.relList.contains("alternate") && (!l.type || l.type === "text/css") && (!l.media || matchMedia(l.media).matches))
+    .map((l) => l.href);
+}
+
+// In the page, before its own scripts: a link or a script that would open a
+// new tab opens in this one, which is the one recorded. A window.open that
+// asks for a size is a window of its own, such as a sign-in, and stays one.
+function sameTab() {
+  const here = window === window.top ? "_self" : "_top";
+  const isFrame = (name) => !!document.querySelector(`iframe[name="${CSS.escape(name)}"], frame[name="${CSS.escape(name)}"]`);
+  const opensTab = (name) => !!name && !/^_(self|parent|top)$/i.test(name) && !isFrame(name);
+  window.addEventListener("click", (e) => {
+    const link = e.composedPath().find((n) => n.matches?.("a[href], area[href]"));
+    if (!link || link.hasAttribute("download")) return;
+    if (opensTab(link.target || document.querySelector("base[target]")?.target)) link.target = here;
+  }, true);
+  const open = window.open;
+  window.open = function (url, name, features) {
+    const sized = /\b(popup|width|height|innerwidth|innerheight)\b/i.test(features || "");
+    return sized || !opensTab(name || "_blank") ? open.apply(window, arguments) : open.call(window, url ?? "", here);
+  };
+}
+
 // When a quick take calls the page still: nothing drawn for `calmMs`, nothing
 // `busy` and no request younger than `requestMs` under way. A page that
 // always moves (a spinner, a caret, a video) counts as still after
@@ -113,17 +141,23 @@ const LONG_LIVED = ["eventsource", "websocket", "media", "ping"];
 const CHECK_ANIMATION_RATE = 8;
 
 class WebStage extends Stage {
+  // How long a page's stylesheets may hold up a step.
+  stylesMs = 5000;
+
   constructor(page, opts) {
     super(opts);
     this.page = page;
     this.pointer = { x: opts.origin.w * 0.56, y: opts.origin.h * 0.52 };
     this.cheapLookups = true;
     this.noCursor = opts.noCursor;
+    this.finger = opts.finger;
+    this.hand = opts.finger || page.mouse;
     this.pageChecks = opts.pageChecks;
     this.cardsSeen = 0;
     this.dir = opts.dir;
     this.requests = new Map();
     this.whenStill = [];
+    this.lateStyles = new Set();
   }
 
   // An idea page built on the kit reports what it would flag on screen
@@ -145,7 +179,7 @@ class WebStage extends Stage {
   // A pointer left on a small control hides it, and a line that names the
   // control is about it, so the take says so.
   async checkPointer() {
-    if (this.noCursor || this.covered || !this.line?.text) return;
+    if (this.noCursor || this.finger || this.covered || !this.line?.text) return;
     const hit = await this.page.evaluate(controlAt, this.pointer).catch(() => null);
     if (!coversNamed(hit, this.line.text)) return;
     this.warn("pointer", `the pointer rests on "${hit.name}" as the line ends, and the line names it, so the pointer hides what it is about; move it beside, as in s.moveTo(sel, { at: [0.5, 1.6] })`);
@@ -154,7 +188,11 @@ class WebStage extends Stage {
   async drawOverlay() {
     if (await this.page.evaluate(() => !!window.__lc)) return;
     await this.page.addStyleTag({ content: OVERLAY_CSS });
-    await this.page.evaluate(installStage, { cursorSvg: CURSOR_SVG, hotspot: HOTSPOT, scale: this.origin.scale });
+    await this.page.evaluate(installStage, this.finger ? FINGER.stage : { cursorSvg: CURSOR_SVG, hotspot: HOTSPOT, scale: this.origin.scale });
+    if (this.finger) {
+      await this.page.addStyleTag({ content: FINGER.css });
+      await this.page.evaluate(installFinger);
+    }
     await this.page.evaluate(({ x, y }) => window.__lc.place(x, y), this.pointer);
     if (this.noCursor) await this.page.addStyleTag({ content: "#explaincast-cursor, #explaincast-ring { display: none !important; }" });
   }
@@ -163,8 +201,9 @@ class WebStage extends Stage {
   // stage last had it.
   async install() {
     await this.drawOverlay();
-    await this.page.mouse.move(this.pointer.x, this.pointer.y);
+    await this.hand.move(this.pointer.x, this.pointer.y);
     this.page.on("domcontentloaded", () => this.drawOverlay().catch((e) => this.log(`overlay: ${e.message}`)));
+    this.page.on("popup", (p) => this.note("window", `a second window opened at ${p.url()} and is not in the recording, which stays on the page that opened it`));
     if (this.quick) this.watchRequests();
     else if (this.fast) await this.quicken();
   }
@@ -223,11 +262,40 @@ class WebStage extends Stage {
     await this.page.evaluate((n) => (document.getElementById("explaincast-tick").style.background = n % 2 ? "#000" : "#fff"), n);
   }
 
+  async stylesLeft() {
+    const urls = await this.page.evaluate(pendingStyles).catch(() => []);
+    return urls.filter((u) => !this.lateStyles.has(u));
+  }
+
+  // Until the page has its styles, for at most `stylesMs`: before that
+  // its layout is not the one the viewer gets. Images are not waited for.
+  async styled() {
+    let left = await this.stylesLeft();
+    if (!left.length) return;
+    const start = Date.now();
+    const counted = this.waitFrom != null;
+    if (!counted) this.waiting(start);
+    while (left.length && Date.now() - start < this.stylesMs) {
+      await sleep(40);
+      left = await this.stylesLeft();
+    }
+    if (!counted) this.credit(Date.now() - start);
+    this.log(`waited ${((Date.now() - start) / 1000).toFixed(1)} s for the page's styles`);
+    for (const url of left) {
+      this.lateStyles.add(url);
+      this.note("styles", `${url} had not loaded after ${this.stylesMs / 1000} s, so the take went on without it; if the page looks wrong, answer that address in video.json "mock"`);
+    }
+  }
+
+  // Looked for again when a new page's styles came in between.
   async locate(sel) {
-    const el = this.page.locator(sel).first();
-    if (!(await el.isVisible().catch(() => false))) return null;
-    const b = await el.boundingBox().catch(() => null);
-    return b && { x: b.x, y: b.y, w: b.width, h: b.height };
+    for (;;) {
+      await this.styled();
+      const el = this.page.locator(sel).first();
+      if (!(await el.isVisible().catch(() => false))) return null;
+      const b = await el.boundingBox().catch(() => null);
+      if (!(await this.stylesLeft()).length) return b && { x: b.x, y: b.y, w: b.width, h: b.height };
+    }
   }
 
   inView(r) {
@@ -258,43 +326,70 @@ class WebStage extends Stage {
 
   async glide(x, y, ms) {
     this.notePointer(x, y, ms);
+    await this.showFinger(ms + 800);
     await this.page.evaluate(([x, y, ms]) => window.__lc?.moveTo(x, y, ms), [x, y, ms]).catch(() => {});
     this.pointer = { x, y };
-    await this.page.mouse.move(x, y);
+    await this.hand.move(x, y);
   }
 
   async pressAt(p) {
+    if (this.finger) await this.watchTop();
+    await this.showFinger(450);
     await this.page.evaluate(() => window.__lc?.tap());
-    await this.page.mouse.down();
+    await this.hand.down();
     await sleep(90);
-    await this.page.mouse.up();
+    await this.hand.up();
     this.pointer = p;
   }
 
   async pressDown(p) {
+    await this.showFinger(1200);
     await this.page.evaluate(() => window.__lc?.tap());
-    await this.page.mouse.down();
+    await this.hand.down();
     this.pointer = p;
+  }
+
+  // A tap that opens another screen on a phone sends the vertical cut, which
+  // follows the finger down the page, back to the top, where a screen starts.
+  async watchTop() {
+    const was = await this.page.evaluate(topOfPage).catch(() => null);
+    this.pending.push(
+      this.landed(500).then(async () => {
+        const now = await this.page.evaluate(topOfPage).catch(() => null);
+        if (this.t0 && now != null && now !== was) this.moves.push({ startMs: this.now() - this.t0, ms: 500, home: true });
+      }),
+    );
+  }
+
+  // A phone's finger is drawn for `ms`, then lifted out of the way.
+  async showFinger(ms) {
+    if (this.finger) await this.page.evaluate((ms) => window.__lcFinger?.(ms), ms).catch(() => {});
+  }
+
+  // A phone has no keys to show, so it gets a badge only when one is asked for.
+  notePress(combo, opts) {
+    return super.notePress(combo, this.finger ? { badge: false, ...opts } : opts);
   }
 
   // The real mouse moves in steps with the drawn pointer, so whatever the page
   // drags along stays under it.
   async dragGlide(x, y, ms) {
     this.notePointer(x, y, ms);
+    await this.showFinger(ms + 400);
     const from = this.pointer;
     const start = Date.now();
     for (let t = 0; t < 1; await sleep(16)) {
       t = Math.min(1, (Date.now() - start) / ms);
       const s = jerk(t);
       const p = [from.x + (x - from.x) * s, from.y + (y - from.y) * s];
-      await this.page.mouse.move(p[0], p[1]);
+      await this.hand.move(p[0], p[1]);
       await this.page.evaluate(([px, py]) => window.__lc?.place(px, py), p).catch(() => {});
     }
     this.pointer = { x, y };
   }
 
   async release(p) {
-    await this.page.mouse.up();
+    await this.hand.up();
     this.pointer = p;
   }
 
@@ -361,8 +456,10 @@ async function fitWindow(context, page, frame) {
 
 async function openWeb({ video, dir, frame, log, quick = false }) {
   const t = video.target;
-  const { density } = qualityOf(video);
-  const size = { width: frame.width * density, height: frame.height * density };
+  const { phone } = frame;
+  const density = Math.max(qualityOf(video).density, phone?.density ?? 0);
+  const view = { width: frame.width, height: frame.height - frame.bar };
+  const size = { width: view.width * density, height: view.height * density };
   // Only a browser-wide scale reaches the screencast in device pixels; a
   // context's deviceScaleFactor leaves its frames at half the size.
   const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: [`--force-device-scale-factor=${density}`, `--window-size=${frame.width},${frame.height + 100}`] });
@@ -371,6 +468,7 @@ async function openWeb({ video, dir, frame, log, quick = false }) {
     // A strict CSP would refuse the drawn cursor's styles.
     bypassCSP: true,
     colorScheme: t.colorScheme || "light",
+    ...(phone && { hasTouch: true, userAgent: phone.userAgent }),
   });
   // The same page in every take (fixtures.js): its time starts at "clock" and
   // runs on, timers and animations at their real pace, and "mock" answers its
@@ -382,9 +480,12 @@ async function openWeb({ video, dir, frame, log, quick = false }) {
   const routes = mockRoutes(t.mock, dir);
   for (const [glob, reply] of routes) await context.route(glob, (route) => route.fulfill(reply));
   if (routes.length) log(`mock: ${routes.length} URL pattern(s) answered from video.json`);
+  await context.addInitScript(sameTab);
   if (quick) await context.addInitScript(watchTimers, STILL.timerMs);
   const page = await context.newPage();
-  await fitWindow(context, page, frame);
+  const touch = phone ? await emulate(page, phone, density) : null;
+  if (!phone) await fitWindow(context, page, frame);
+  const bar = phone && barGraph(await drawBar(browser, path.join(path.dirname(dir), "_frame"), phone, density), phone, density);
   const url = t.file ? pathToFileURL(path.resolve(dir, t.file)).href : t.url;
   try {
     await page.goto(url, { waitUntil: "load" });
@@ -393,10 +494,11 @@ async function openWeb({ video, dir, frame, log, quick = false }) {
     throw new Error(`could not open ${url}: ${e.message.split("\n")[0]}`);
   }
   log(`opened ${url}`);
-  const origin = { x: 0, y: 0, w: frame.width, h: frame.height, scale: ZOOM };
+  const origin = { x: 0, y: 0, w: view.width, h: view.height, scale: ZOOM };
   return {
     hooks: { page, context },
     density,
+    bar,
     // A page on the idea kit lays itself out first and says so with window.ready.
     ready: async () => {
       if (!t.file) return;
@@ -405,7 +507,7 @@ async function openWeb({ video, dir, frame, log, quick = false }) {
       });
     },
     capture: (onFrame) => new Screencast(page, size, onFrame).start(),
-    stage: (opts) => new WebStage(page, { ...opts, origin, noCursor: t.cursor === false, pageChecks: !!t.file }),
+    stage: (opts) => new WebStage(page, { ...opts, origin, noCursor: t.cursor === false, pageChecks: !!t.file, finger: touch && finger(touch) }),
     close: () => browser.close(),
   };
 }

@@ -291,8 +291,9 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   // length and word onsets, or a silent pause. Lines are voiced as many at a
   // time as the narrator takes; two lines with one id would share a clip's files, so they stop the
   // run first. `dry` never speaks; `cachedOnly` uses the clips on disk and
-  // fails where one is missing.
-  async function prepare(narration, { dry = false, cachedOnly = false } = {}) {
+  // fails where one is missing. `onLine` hears of each spoken line as it is
+  // ready, and whether its clip was already there.
+  async function prepare(narration, { dry = false, cachedOnly = false, onLine = () => {} } = {}) {
     const twice = narration.map((l) => l.id).filter((id, i, ids) => ids.indexOf(id) !== i);
     if (twice.length) throw new Error(`narration id "${twice[0]}" is used twice; every line needs its own`);
     for (const line of narration) {
@@ -309,11 +310,14 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
       const { wav, words: w, cached } = await speak(line, cachedOnly || dry);
       const ms = durationMs(wav);
       console.log(`audio ${line.id}: ${(ms / 1000).toFixed(2)}s${cached ? " (already spoken)" : ""}`);
+      onLine(cached);
       return { ...line, wav, ms, words: w };
     });
   }
 
-  return { prepare, narrator: { engine: engine.name, model: engine.model, voice, kept: !!narrator.kept }, release: async () => engine.release?.() };
+  const unspoken = (narration) => narration.filter((l) => l.text && !onDisk(l)).length;
+
+  return { prepare, unspoken, narrator: { engine: engine.name, model: engine.model, voice, kept: !!narrator.kept }, release: async () => engine.release?.() };
 }
 
 module.exports = { makeVoice, narratorOf, parseVoice, speaker, namesIn, mapLimit };

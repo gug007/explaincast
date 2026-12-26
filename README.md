@@ -14,7 +14,7 @@ Another example: [lpm in 3 minutes](https://youtu.be/hM9ArXSLITo), a tour of dev
 
 Use it for product demos, tutorials, client walkthroughs, or to understand something yourself, such as how a codebase or a planned feature works.
 
-- **Records what you have.** A website or web app, an idea drawn as an HTML page, or a desktop app (experimental).
+- **Records what you have.** A website or web app, also [as a phone shows it](#phone-screens), an idea drawn as an HTML page, or a desktop app (experimental).
 - **Stays in time.** Every line is voiced first and the take is recorded to the real clip lengths, so each action happens as it is said.
 - **Easy to change.** Ask for an edit and only the lines you changed are voiced again.
 - **Checks itself.** Each video is checked for your personal details, error text, skipped words, long silences and loudness.
@@ -92,7 +92,7 @@ The agent picks how to record it and who it is for, or you can say so in your ow
 
 To change something, ask the agent, as in "make the intro shorter" or "zoom in on the total".
 
-Recording happens in real time, and rendering and checking follow, so expect to wait several times the video's length. A video of 3:47 took about 14 minutes. For a first look much sooner, ask for [`low` quality](#quality).
+Recording happens in real time, and rendering and checking follow, so expect to wait several times the video's length. A video of 3:47 took about 14 minutes. While it works, `progress.json` in the video's folder says the step, the percentage and the time left, so you can ask your agent how long it will be. For a first look much sooner, ask for [`low` quality](#quality).
 
 > [!TIP]
 > If another Claude Code skill is also called `explaincast`, use the full name, `/explaincast:explaincast`.
@@ -121,11 +121,21 @@ A desktop app also needs `brew install cliclick`, and your terminal app needs th
 
 | `--quality` | Picture | How long it takes |
 | --- | --- | --- |
-| `low` | 1280×720 | The shortest. A web page or an idea is recorded without the time in which nothing moves, which is most of it |
-| `normal` (default) | 2560×1440 | Recorded in real time |
-| `high` | 3840×2160, and a web page or an idea is recorded in more detail, so text stays sharp in a zoom | Recorded in real time, and rendering takes longer |
+| `low` | More compressed | The shortest. A web page or an idea is recorded without the time in which nothing moves, which is most of it, and the finished video is not checked |
+| `normal` (default) | Good for most videos | Recorded in real time |
+| `high` | Less compressed, and a web page or an idea is recorded in more detail, so text stays sharp in a zoom | The longest. Recorded in real time, and rendering takes two to three times as long |
 
-You can also ask in your own words, as in "make a quick draft" or "make it 4K", and change your mind later: the voice and the script stay the same. A desktop app is always recorded in real time, and the vertical cut is 1080×1920 at every quality.
+You can also ask in your own words, as in "make a quick draft" or "make it the best quality", and change your mind later: the voice and the script stay the same. The resolution is the same at every quality: 2560×1440, and 1080×1920 for the vertical cut. A desktop app is always recorded in real time.
+
+### Phone screens
+
+Add `--device iphone` to a website or web app, or ask for its phone version:
+
+```text
+/explaincast Buy a plant on your phone --url https://example.com --device iphone --vertical
+```
+
+The site gets an iPhone's screen size and a touch screen, so it shows its real mobile layout. The video draws the phone around it, with a finger that taps and swipes instead of a mouse pointer, and in the vertical cut the phone's screen fills the picture. It records websites and web apps, not apps installed on a phone, and no on-screen keyboard is drawn.
 
 ### Vertical video
 
@@ -137,13 +147,14 @@ Each video has its own folder, `~/Movies/explaincast/<slug>/`:
 
 | File | What it is |
 | --- | --- |
-| `<slug>.mp4` | The video, 2560×1440 at 30 fps unless you choose another [quality](#quality) |
+| `<slug>.mp4` | The video, 2560×1440 at 30 fps. It carries its captions, off until the viewer turns them on, and in `public` and `client` videos its chapters |
 | `<slug>-vertical.mp4` | The vertical cut, if you asked for one |
-| `<slug>.srt`, `<slug>.vtt` | Captions. They are burned in only in the vertical cut |
+| `progress.json` | How far the last run got: `state` (`working`, `done`, `failed` or `stopped`), the step, `percent` and `secondsLeft`, with the lpm `project` and `tab` it was started from |
+| `<slug>.srt`, `<slug>.vtt` | The same captions as files, for YouTube or a web page. They are burned in only in the vertical cut |
 | `transcript.txt` | The script as text |
 | `chapters.txt` | Chapter times and names, for `public` and `client` videos |
 | `thumbnail.jpg`, `youtube.txt` | A thumbnail and a description to paste, for `public` videos |
-| `qa/report.json`, `qa/sheet.jpg` | What the checks found, and a contact sheet of every line, card and zoom |
+| `qa/report.json`, `qa/sheet.jpg` | What the checks found, and a contact sheet of every line, card and zoom. Not made at `low` quality |
 | `video.json`, `beats.js` | The source: the narration and settings, and what happens on each line |
 
 ## How it works
@@ -152,7 +163,7 @@ Each video has its own folder, `~/Movies/explaincast/<slug>/`:
 2. **Voice.** Every line is spoken and its words are timed, so an action can land on a word.
 3. **Check and dry run.** The actions of a web page or an idea are tried in seconds, then in a free run on the real timing. Both stop a mistake before the full take.
 4. **Record and render.** The take is recorded, then the zooms, cards, captions and sound are added. A clean dry run is used as the take.
-5. **Review.** The checks write `qa/report.json`, and the agent fixes what they find.
+5. **Review.** The checks write `qa/report.json`, and the agent fixes what they find. `low` quality skips this.
 
 ## Voice
 
@@ -186,6 +197,8 @@ For any other cloud model, write `<provider>:<model>/<voice>`:
 
 > [!IMPORTANT]
 > OpenAI turns its speech models off on January 6, 2027. Until then `openai` means `gpt-4o-mini-tts`. From that day, `openai` and all three speech models use `gpt-realtime-2.1-mini` instead.
+>
+> Finished videos still play. Changing one after that day means paying to voice every line again, so make changes before it. Until then, each run with one of these models says what will happen to that video.
 
 Google gives no word timings. With a Google voice, OpenAI's Whisper times the words if you have an OpenAI key. Otherwise the local Whisper does, and it hears English only.
 
@@ -254,6 +267,7 @@ Put a `.explaincast.json` at your project's root to give each new video the same
 | `pronounce`, `heard` | How the voice says a word, and how the transcript may spell it |
 | `voice`, `style`, `language` | The voice, how a cloud voice should sound, and the narration's language as a two-letter code |
 | `quality` | `low`, `normal` or `high`, as in [Quality](#quality) |
+| `target` | What is recorded. Add `"device": "iphone"` for a [phone screen](#phone-screens) |
 | `vertical` | `true` to also make the vertical cut |
 
 Without a `look`, every video uses explaincast's own: a warm canvas and a serif title. That is fine for client work too.
@@ -287,7 +301,7 @@ A video that already exists has its own `video.json`, so change it there. All it
 
 - **The local voice sends nothing.** A cloud voice sends your narration to OpenAI or Google for speech, and the spoken clips to OpenAI for word timing when you have an OpenAI key. Check before narrating anything confidential with it.
 - **explaincast doesn't upload the recording.** Your coding agent does read the script and look at still frames to review the video, so those go to the agent's model provider.
-- **Nothing is blurred.** The checks flag your own account details, any email address and the terms in `hide`, but they know no other names. For client work, record demo or staging data, or answer the app's requests with saved data (`mock` in [reference/beats.md](skills/explaincast/reference/beats.md)).
+- **Nothing is blurred.** The checks flag your own account details, any email address and the terms in `hide`, but they know no other names. At `low` quality they run only when you have set `hide`, so make the video at `normal` or `high` before you share it. For client work, record demo or staging data, or answer the app's requests with saved data (`mock` in [reference/beats.md](skills/explaincast/reference/beats.md)).
 
 ## Troubleshooting
 
@@ -314,12 +328,19 @@ skills/explaincast/
   idea/                    Starter page and kit for idea videos
   music/                   Where the music track is downloaded
 test/                      Unit tests
+.github/                   The checks that run on every pull request, with the video they render
 ```
 
 Run the tests from the repository's root. They need the [requirements](#requirements) above, but no API key:
 
 ```sh
 node --test test/*.test.js
+```
+
+Every pull request runs them on GitHub, and also records and renders one short video that is already voiced. To do the same on your Mac:
+
+```sh
+node .github/render-sample.js
 ```
 
 You can also run the scripts without an agent. `new.js` creates the video's folder with placeholders to fill in, and `take.sh` takes that folder or its name:

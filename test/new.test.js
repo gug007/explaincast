@@ -138,3 +138,12 @@ test("--quality reaches video.json over the project's own, and a wrong one is re
   assert.strictEqual(load(scaffold(t, ["Asked for", ...web, "--quality", "low"], root).dir).video.quality, "low");
   assert.throws(() => scaffold(t, ["Wrong", ...web, "--quality", "best"], root), /--quality is low, normal, high/);
 });
+
+test("--device starts a phone video, over a size the project sets", (t) => {
+  const root = tmpRoot(t);
+  fs.writeFileSync(path.join(root, ".explaincast.json"), JSON.stringify({ target: { type: "web", url: "http://x", width: 900, height: 600 } }));
+  const { dir } = scaffold(t, ["Buy a plant", "--device", "iphone"], root);
+  assert.deepStrictEqual(load(dir).video.target, { type: "web", url: "http://x", device: "iphone" });
+  assert.throws(() => scaffold(t, ["Notes", "--app", "Notes", "--device", "iphone"], root), /only a web target/);
+  assert.throws(() => scaffold(t, ["Old", "--url", "http://x", "--device", "nokia"], root), /"device" is iphone/);
+});

@@ -1,8 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const { OUT, ZOOM } = require("../skills/explaincast/scripts/lib/layout");
-const { qualityOf, qualityProblem, recordingOf, lacks, encodeArgs, zoomsAt } = require("../skills/explaincast/scripts/lib/quality");
-const { frameBox } = require("../skills/explaincast/scripts/lib/compose");
+const { qualityOf, qualityProblem, recordingOf, lacks, checksOf, encodeArgs, zoomsAt } = require("../skills/explaincast/scripts/lib/quality");
+const { frameBox, videoGraph } = require("../skills/explaincast/scripts/lib/compose");
 const { cameraKeys } = require("../skills/explaincast/scripts/lib/vertical");
 const { cardLook } = require("../skills/explaincast/scripts/lib/cards");
 const { checkVideo } = require("../skills/explaincast/scripts/lib/lint");
@@ -15,7 +15,7 @@ const frame = { width: 1100, height: 620 };
 test("a video without a quality is normal, which is the picture explaincast has always made", () => {
   const q = qualityOf({});
   assert.strictEqual(q.name, "normal");
-  assert.deepStrictEqual(q.out, OUT);
+  assert.deepStrictEqual(q.drawn, OUT);
   assert.strictEqual(q.zoom, ZOOM);
   assert.deepStrictEqual(encodeArgs(q), ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]);
   assert.deepStrictEqual(encodeArgs(q, { master: true }).slice(-1), ["12"]);
@@ -25,19 +25,27 @@ test("a video without a quality is normal, which is the picture explaincast has 
   assert.strictEqual(zoomsAt(zooms, q), zooms);
 });
 
-test("low and high draw the same layout at 720p and 4K", () => {
-  const low = qualityOf({ quality: "low" });
-  const high = qualityOf({ quality: "high" });
-  assert.deepStrictEqual(low.out, { width: 1280, height: 720 });
-  assert.deepStrictEqual(high.out, { width: 3840, height: 2160 });
+test("every quality makes a video of the same size, and high composes it larger where the take has the pixels", () => {
+  const make = (quality, target, timeline) => qualityOf({ quality, target }, timeline);
+  for (const name of ["low", "normal"]) assert.deepStrictEqual(make(name, web).drawn, OUT, name);
+  const high = make("high", web);
+  assert.strictEqual(high.scale, 1.5);
   const box = frameBox(OUT, frame, ZOOM);
-  for (const q of [low, high]) {
-    const at = frameBox(q.out, frame, q.zoom);
-    for (const k of ["x", "y", "w", "h"]) assert.strictEqual(at[k], box[k] * q.scale, `${q.name} ${k}`);
-    assert.deepStrictEqual(zoomsAt([{ id: "a#1", scale: 1.8, cx: 1000, cy: 400 }], q), [{ id: "a#1", scale: 1.8, cx: 1000 * q.scale, cy: 400 * q.scale }]);
-    assert.notStrictEqual(cardLook(undefined, q.scale), cardLook(), "cards of another size are drawn again");
-  }
-  assert.ok(Object.values(frameBox(low.out, { width: 701, height: 431 }, low.zoom)).every(Number.isInteger), "an odd window lands on whole pixels");
+  const at = frameBox(high.drawn, frame, high.zoom);
+  for (const k of ["x", "y", "w", "h"]) assert.strictEqual(at[k], box[k] * 1.5, k);
+  assert.deepStrictEqual(zoomsAt([{ id: "a#1", scale: 1.8, cx: 1000, cy: 400 }], high), [{ id: "a#1", scale: 1.8, cx: 1500, cy: 600 }]);
+  assert.notStrictEqual(cardLook(undefined, high.scale), cardLook(), "its cards are drawn again");
+  assert.strictEqual(make("high", { type: "window", app: "Notes" }).scale, 1, "a window has no more pixels to show");
+  assert.strictEqual(make("high", web, { density: 2 }).scale, 1, "nor has a normal take");
+  assert.strictEqual(make("normal", web, { density: 3 }).scale, 1, "and normal takes no more than it needs");
+  assert.ok(Object.values(frameBox(high.drawn, { width: 701, height: 431 }, high.zoom)).every(Number.isInteger), "an odd window lands on whole pixels");
+});
+
+test("a picture composed larger is written at the video's size, and one that is not goes out as it was", () => {
+  const graph = (out, size) => videoGraph({ out, size, canvas: "c.png", shadow: "s.png", mask: "m.png", box: { x: 0, y: 0, w: 100, h: 100 }, totalMs: 1000 }).filter.split(";").at(-1);
+  assert.match(graph({ width: 3840, height: 2160 }, OUT), /^\[v0\]scale=2560:1440:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p/);
+  assert.match(graph(OUT, OUT), /^\[v0\]scale=out_color_matrix=bt709/);
+  assert.strictEqual(graph(OUT), graph(OUT, OUT));
 });
 
 test("a take stands in only for a quality that asks for no more than it has", () => {
@@ -53,6 +61,14 @@ test("a take stands in only for a quality that asks for no more than it has", ()
   assert.match(lacks(quick, need("high")), /recorded quickly/);
   assert.strictEqual(lacks(dense, need("normal")), null, "a high take renders at any quality");
   assert.strictEqual(lacks(old, need("high", { type: "window", app: "Notes" })), null, "a window is recorded at its screen's own density");
+});
+
+test("low leaves out the checks, but still reads the screen for \"hide\" terms", () => {
+  const checks = (video) => checksOf(qualityOf(video), video);
+  assert.strictEqual(checks({ quality: "low" }), "none");
+  assert.strictEqual(checks({ quality: "low", hide: [] }), "none");
+  assert.strictEqual(checks({ quality: "low", hide: ["Acme"] }), "screen");
+  for (const quality of [undefined, "normal", "high"]) assert.strictEqual(checks({ quality }), "all", String(quality));
 });
 
 test('"quality" is low, normal or high', () => {

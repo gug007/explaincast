@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me]
+// new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--device iphone] [--for public|client|me]
 //        [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--quality low|normal|high]
 //        [--vertical] [--force]
 // Starts ~/Movies/explaincast/<slug>/ (EXPLAINCAST_DIR) with video.json and
@@ -17,8 +17,10 @@ const { isFontFile } = require("./lib/look");
 const { mockFrom, isMap } = require("./lib/fixtures");
 const { userSettings, SETTINGS } = require("./lib/settings");
 const { qualityProblem } = require("./lib/quality");
+const { deviceProblem } = require("./lib/phone");
+const { begin } = require("./lib/progress");
 
-const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--quality low|normal|high] [--vertical] [--force]';
+const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--device iphone] [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--quality low|normal|high] [--vertical] [--force]';
 const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style", "language", "quality", "vertical"];
 const MAX_SLUG = 60;
 const KIT = path.join(__dirname, "..", "idea");
@@ -98,16 +100,20 @@ function slugOf(title) {
 
 const { values: o, positionals } = parseArgs({
   args: process.argv.slice(2),
-  options: { for: { type: "string" }, url: { type: "string" }, file: { type: "string" }, app: { type: "string" }, slug: { type: "string" }, card: { type: "string" }, brand: { type: "string" }, quality: { type: "string" }, vertical: { type: "boolean" }, force: { type: "boolean" } },
+  options: { for: { type: "string" }, url: { type: "string" }, file: { type: "string" }, app: { type: "string" }, device: { type: "string" }, slug: { type: "string" }, card: { type: "string" }, brand: { type: "string" }, quality: { type: "string" }, vertical: { type: "boolean" }, force: { type: "boolean" } },
   allowPositionals: true,
 });
 const title = positionals[0];
 if (!title) fail(USAGE);
 const defaults = withUserWords(projectDefaults());
-// A project's web "clock" and "mock" stay with a video that names its own URL.
-const fixed = ({ type, clock, mock } = {}) => (type === "web" ? { ...(clock != null && { clock }), ...(mock != null && { mock }) } : {});
-const target = o.url ? { type: "web", url: o.url, ...fixed(defaults.target) } : o.file ? { type: "web", file: o.file, cursor: false } : o.app ? { type: "window", app: o.app } : defaults.target;
-if (!target) fail(`what does the video show?\n${USAGE}`);
+// A project's web "clock", "mock" and "device" stay with a video that names its own URL.
+const fixed = ({ type, clock, mock, device } = {}) => (type === "web" ? { ...(clock != null && { clock }), ...(mock != null && { mock }), ...(device != null && { device }) } : {});
+const named = o.url ? { type: "web", url: o.url, ...fixed(defaults.target) } : o.file ? { type: "web", file: o.file, cursor: false } : o.app ? { type: "window", app: o.app } : defaults.target;
+if (!named) fail(`what does the video show?\n${USAGE}`);
+const { width, height, ...anySize } = named;
+const target = o.device ? { ...anySize, device: o.device } : named;
+const device = deviceProblem(target);
+if (device) fail(device);
 const audience = o.for || defaults.for || "public";
 if (!AUDIENCES[audience]) fail(`--for is ${Object.keys(AUDIENCES).join(", ")}`);
 if (o.quality) {
@@ -155,6 +161,7 @@ const beats = [
 fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(dir, "video.json"), `${JSON.stringify(video, null, 2)}\n`);
 fs.writeFileSync(path.join(dir, "beats.js"), beats);
+begin(dir);
 // A page that is already there is the user's: only a new one gets the empty stage and the kit.
 const page = idea && path.resolve(dir, target.file);
 if (page && !fs.existsSync(page)) {

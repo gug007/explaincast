@@ -1,0 +1,10 @@
+{
+  "title": "Save a note",
+  "for": "client",
+  "voice": "local",
+  "target": { "type": "web", "file": "page.html" },
+  "narration": [
+    { "id": "title", "ms": 1500 },
+    { "id": "save", "text": "Your note is ready. Press Save, and it joins your list.", "chapter": "Save it" }
+  ]
+}

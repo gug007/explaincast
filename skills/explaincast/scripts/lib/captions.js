@@ -143,6 +143,20 @@ function buildCues(timeline, lines) {
   return cues.filter((c) => c.endMs > c.startMs);
 }
 
+// The same cues, each left up until the next one starts, so a fast one can be
+// read to its end in the pause after it. Not into a line with no words (a card,
+// the end), nor for longer than CUE_MS. The vertical cut's burned-in captions
+// go without this: a long wait's badge takes their place (vertical.js).
+function holdCues(cues, timeline, lines) {
+  const spoken = new Set(lines.filter((l) => l.text && !l.silent).map((l) => l.id));
+  const silent = timeline.lines.filter((t) => !spoken.has(t.id)).map((t) => t.startMs);
+  return cues.map((c, i) => {
+    const next = cues[i + 1]?.startMs ?? timeline.totalMs;
+    const until = Math.min(next, c.startMs + CUE_MS, ...silent.filter((ms) => ms > c.startMs));
+    return { ...c, endMs: Math.max(c.endMs, Math.round(until)) };
+  });
+}
+
 // SRT writes a comma before the milliseconds, WebVTT a dot.
 const clock = (ms, sep = ",") => {
   const t = Math.max(0, Math.round(ms));
@@ -184,7 +198,7 @@ function transcript(timeline, video) {
 
 // The .srt at `srt`, a .vtt beside it and transcript.txt in the same folder.
 function writeCaptions(srt, timeline, lines, video = {}) {
-  const cues = buildCues(timeline, lines);
+  const cues = holdCues(buildCues(timeline, lines), timeline, lines);
   const vtt = srt.replace(/\.srt$/, ".vtt");
   const text = path.join(path.dirname(srt), "transcript.txt");
   fs.writeFileSync(srt, toSrt(cues));
@@ -193,4 +207,4 @@ function writeCaptions(srt, timeline, lines, video = {}) {
   return { cues: cues.length, vtt, transcript: text };
 }
 
-module.exports = { buildCues, toSrt, toVtt, transcript, writeCaptions, wrap };
+module.exports = { buildCues, holdCues, toSrt, toVtt, transcript, writeCaptions, wrap };

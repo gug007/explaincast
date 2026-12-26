@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { OUT, ZOOM, frameFor } = require("./layout");
-const { frameBox } = require("./compose");
+const { frameBox, pageBox } = require("./compose");
 const { Recorder } = require("./recorder");
 const { renderCards, APP_LAYOUT } = require("./cards");
 const { sleep } = require("./words");
@@ -95,13 +95,13 @@ async function recordTake({ video, dir, lines, beats, raw, framesDir, errorShot,
     if (beats.setup) await beats.setup({ ...target.hooks, video, dir, log });
     await target.ready();
     if (!check) {
-      rec = new Recorder(raw, { first: !!target.startsOnFirstFrame, yields: quick });
+      rec = new Recorder(raw, { first: !!target.startsOnFirstFrame, yields: quick, bar: target.bar });
       later(() => rec.stop((stage ? stage.now() : Date.now()) - t0));
     }
     capture = await target.capture((f) => rec?.frame(quick ? { data: f.data, timestamp: stage ? stage.now() : Date.now() } : f));
     later(() => capture.stop());
     rec ||= noRecorder(capture);
-    stage = target.stage({ capture, framesDir: check ? null : framesDir, log, dir, out: OUT, box: frameBox(OUT, frame, ZOOM), fast: check, quick });
+    stage = target.stage({ capture, framesDir: check ? null : framesDir, log, dir, out: OUT, box: pageBox(frameBox(OUT, frame, ZOOM), frame), fast: check, quick });
     later(() => stage.finish());
     await stage.install();
     await stage.cover();

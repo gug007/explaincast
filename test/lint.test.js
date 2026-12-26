@@ -74,6 +74,9 @@ test("a video needs a target it can open, sized for the canvas", () => {
   assert.match(errors({ type: "web" }), /"url" or "file"/);
   assert.match(errors({ type: "window" }), /"app" or "launch"/);
   assert.match(errors({ type: "web", url: "x", width: 1600 }), /at most 1200x680/);
+  assert.match(errors({ type: "web", url: "x", device: "nokia" }), /"device" is iphone \(got "nokia"\)/);
+  assert.match(errors({ type: "window", app: "Notes", device: "iphone" }), /only a web target/);
+  assert.match(errors({ type: "web", url: "x", device: "iphone", width: 390 }), /leave out "width" and "height"/);
 });
 
 test("cards and the end card are expected only for an audience that has them", () => {

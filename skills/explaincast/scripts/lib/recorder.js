@@ -11,8 +11,9 @@ class Recorder {
   // `first: true` starts the clock on the very first frame, for a capture
   // that sends no stale opener and may stay still for a long time. `yields`
   // lets what is being recorded run first: a quick take's jumps hand over
-  // seconds of frames at once.
-  constructor(file, { first = false, yields = false } = {}) {
+  // seconds of frames at once. `bar` draws a phone's status bar above the page
+  // (phone.js barGraph).
+  constructor(file, { first = false, yields = false, bar = null } = {}) {
     this.file = file;
     this.startOnFirst = first;
     this.first = null;
@@ -22,7 +23,7 @@ class Recorder {
     this.lastN = -1;
     this.ffmpeg = spawn(
       "ffmpeg",
-      ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "mjpeg", "-i", "pipe:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv444p", file],
+      ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "mjpeg", "-i", "pipe:0", ...(bar ? [...bar.inputs, "-filter_complex", bar.filter, "-map", bar.label] : []), "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv444p", file],
       { stdio: ["pipe", "ignore", "pipe"] },
     );
     if (yields && this.ffmpeg.pid) os.setPriority(this.ffmpeg.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);

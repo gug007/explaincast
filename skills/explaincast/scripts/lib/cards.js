@@ -72,13 +72,11 @@ async function renderCard(page, card, file, size) {
 // look's logo.
 async function renderCards(cards, dir, size, { layout, look = DEFAULT_LOOK, scale = 1, atOnce = 1 } = {}) {
   if (!cards.length) return [];
-  // A picture larger than its layout has to be painted at that density; a
-  // smaller one the screencast scales down itself.
-  const dense = Math.max(1, scale);
+  // Only a browser-wide scale reaches the screencast, as in webstage.js.
   const recorded = { width: Math.round(size.width * scale), height: Math.round(size.height * scale) };
-  const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: dense === 1 ? [] : [`--force-device-scale-factor=${dense}`] });
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: scale === 1 ? [] : [`--force-device-scale-factor=${scale}`] });
   try {
-    const context = await browser.newContext({ viewport: size, deviceScaleFactor: dense });
+    const context = await browser.newContext({ viewport: size, deviceScaleFactor: scale });
     const files = cards.map((_, i) => path.join(dir, `card-${String(i).padStart(2, "0")}.mkv`));
     const queue = cards.entries();
     const drawer = async () => {

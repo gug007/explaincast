@@ -9,6 +9,7 @@ const { lookProblems } = require("./look");
 const { fixtureProblems } = require("./fixtures");
 const { languageProblem } = require("./language");
 const { qualityProblem } = require("./quality");
+const { deviceProblem } = require("./phone");
 
 const MAX_FRAME = { w: 1200, h: 680 };
 
@@ -72,6 +73,8 @@ function checkTarget(t, errors, dir) {
     if (!fs.existsSync(page)) errors.push(`the target file ${t.file} is not there (a relative path starts at the video folder)`);
     else checkPage(fs.readFileSync(page, "utf8"), t.file, path.dirname(page), errors);
   }
+  const device = deviceProblem(t);
+  if (device) errors.push(device);
   if (t.type === "window" && !t.app && !t.launch) errors.push('a window target needs "app" or "launch"');
   if ((t.width || 0) > MAX_FRAME.w || (t.height || 0) > MAX_FRAME.h) errors.push(`the target is at most ${MAX_FRAME.w}x${MAX_FRAME.h} points, or it runs off the canvas`);
   errors.push(...fixtureProblems(t, dir));

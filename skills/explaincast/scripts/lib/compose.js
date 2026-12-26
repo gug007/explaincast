@@ -9,17 +9,23 @@ const { CARD_FADE_MS, OPEN_LIFT, POOLS_AT_REST } = require("./overlay");
 const { DEFAULT_LOOK } = require("./look");
 const { track, toFrames } = require("./keyframes");
 const { AT: KEY_AT } = require("./keycaps");
+const { phoneShell } = require("./phone");
 
 const FPS = 30;
 
 // Where the window sits in the output, in output pixels.
 function frameBox(out, frame, zoom) {
-  return {
-    x: Math.round(((out.width / zoom - frame.width) / 2) * zoom),
-    y: Math.round(((out.height / zoom - frame.height) / 2) * zoom),
-    w: frame.width * zoom,
-    h: frame.height * zoom,
-  };
+  const { scale = 1 } = frame;
+  const size = (points) => (scale === 1 ? points * zoom : 2 * Math.round((points * scale * zoom) / 2));
+  const w = size(frame.width);
+  const h = size(frame.height);
+  return { x: Math.round((out.width - w) / 2), y: Math.round((out.height - h) / 2), w, h };
+}
+
+// The part of that box the page fills, under a phone's status bar.
+function pageBox(box, { bar = 0, height }) {
+  const top = (box.h * bar) / height;
+  return top ? { ...box, y: box.y + top, h: box.h - top } : box;
 }
 
 // Behind the app the pools stand still and fainter than on a card, so the
@@ -33,9 +39,11 @@ const POOL_OPACITY = 0.5;
 // look, so a changed look never reuses a stale drawing.
 async function frameAssets(dir, { out, frame, box, look = DEFAULT_LOOK }) {
   fs.mkdirSync(dir, { recursive: true });
+  const unit = frame.zoom * (frame.scale ?? 1);
+  const shell = frame.phone ? phoneShell(unit) : null;
   const drawn = crypto
     .createHash("sha1")
-    .update(JSON.stringify([look.canvas, look.pools, POOLS_AT_REST, POOL_OPACITY, frame.radius, frame.zoom, out, box]))
+    .update(JSON.stringify([look.canvas, look.pools, POOLS_AT_REST, POOL_OPACITY, frame.radius, frame.zoom, out, box, ...(shell ? [shell] : [])]))
     .digest("hex")
     .slice(0, 10);
   const file = (kind) => path.join(dir, `${kind}-${box.w}x${box.h}-${drawn}.png`);
@@ -44,8 +52,8 @@ async function frameAssets(dir, { out, frame, box, look = DEFAULT_LOOK }) {
   const { chromium, CHROME } = require("./browser");
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   const page = await browser.newPage({ viewport: out, deviceScaleFactor: 1 });
-  const shadow = `0 0 0 ${frame.zoom}px rgba(0,0,0,.10), 0 ${24 * frame.zoom}px ${70 * frame.zoom}px ${-18 * frame.zoom}px rgba(0,0,0,.45), 0 ${6 * frame.zoom}px ${18 * frame.zoom}px ${-8 * frame.zoom}px rgba(0,0,0,.25)`;
-  const radius = frame.radius * frame.zoom;
+  const shadow = `${shell ? shell.edge : `0 0 0 ${frame.zoom}px rgba(0,0,0,.10)`}, 0 ${24 * frame.zoom}px ${70 * frame.zoom}px ${-18 * frame.zoom}px rgba(0,0,0,.45), 0 ${6 * frame.zoom}px ${18 * frame.zoom}px ${-8 * frame.zoom}px rgba(0,0,0,.25)`;
+  const radius = frame.radius * unit;
   await page.setContent(`<!doctype html><style>
 html, body { margin: 0; background: ${look.canvas}; width: ${out.width}px; height: ${out.height}px; overflow: hidden; }
 #pools { position: absolute; inset: -20%; filter: blur(${30 * frame.zoom}px); background: ${look.pools}; transform: ${POOLS_AT_REST}; opacity: ${POOL_OPACITY}; }
@@ -56,7 +64,7 @@ html, body { margin: 0; background: ${look.canvas}; width: ${out.width}px; heigh
   await page.setContent(`<!doctype html><style>
 html, body { margin: 0; background: transparent; width: ${out.width}px; height: ${out.height}px; overflow: hidden; }
 #box { position: absolute; left: ${box.x}px; top: ${box.y}px; width: ${box.w}px; height: ${box.h}px; border-radius: ${radius}px; background: transparent; box-shadow: ${shadow}; }
-</style><div id="box"></div>`);
+</style><div id="box">${shell ? shell.buttons : ""}</div>`);
   await page.screenshot({ path: assets.shadow, omitBackground: true });
   // A page of its own at the box's size: Chromium 154 screenshots a page
   // shrunk with setViewportSize as a band of its old height, repeated.
@@ -77,6 +85,9 @@ html, body { margin: 0; background: #000; width: ${box.w}px; height: ${box.h}px;
 // glide home (over OPEN_LIFT.riseMs, from when the card starts to lift away),
 // and on the opening card the window fades in as the words rise.
 const COVER = { scale: 0.78, x: 0.52, y: 0.04, moveMs: 700, fadeInMs: 700, fadeInLeadMs: 150 };
+// A phone is narrow enough to stand there whole.
+const PHONE_COVER = { ...COVER, scale: 0.94, x: 0.9, y: 0 };
+const coverFor = (frame) => (frame.phone ? PHONE_COVER : COVER);
 
 const ease = (p) => `if(lt(${p},0.5),4*pow(${p},3),1-pow(-2*${p}+2,3)/2)`;
 const unit = (from, ms) => `clip((t-${from.toFixed(3)})/${(ms / 1000).toFixed(3)},0,1)`;
@@ -103,12 +114,12 @@ function coverSpans(cards, totalMs) {
 // the span, scaled about the window's centre and moved towards the cover
 // position. The size is set per frame and the position follows from it, so
 // one expression drives both.
-function coverLayer(span, { out, box }, shadowIn, windowIn, label) {
-  const k = +(1 - COVER.scale).toFixed(4);
+function coverLayer(span, { out, box, cover }, shadowIn, windowIn, label) {
+  const k = +(1 - cover.scale).toFixed(4);
   const cx = box.x + box.w / 2;
   const cy = box.y + box.h / 2;
-  const tx = COVER.x * box.w;
-  const ty = COVER.y * box.h;
+  const tx = cover.x * box.w;
+  const ty = cover.y * box.h;
   const s = `(1-${k}*(${span.at}))`;
   // Two frames past each end of the span, where the window already sits in its
   // own place: the zoom stage re-times frames, and a layer that ends exactly
@@ -177,6 +188,8 @@ const CAPTURE_IN = "in_color_matrix=bt709:in_range=pc";
 // Chromium's screencast JPEGs are plain JFIF: full-range BT.601.
 const SCREENCAST_IN = "in_color_matrix=bt601:in_range=pc";
 const MASTER_OUT = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
+// The same for a picture composed larger than it is written.
+const masterOut = (drawn, out) => (drawn.width === out.width ? MASTER_OUT : MASTER_OUT.replace("scale=", `scale=${out.width}:${out.height}:flags=lanczos:`));
 const MASTER_TAGS = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
 // A still grabbed from a master (cover, thumbnail, contact sheet) is a JPEG,
 // which every viewer decodes as full-range BT.601.
@@ -192,8 +205,9 @@ const HOLD = "loop=loop=-1:size=1";
 
 // ffmpeg inputs and the video half of the filter graph. Input 0 is the take;
 // the caller appends the audio inputs after these. `keys` are key badges as
-// { startMs, ms } with `keyFiles` their pictures.
-function videoGraph({ out, canvas, shadow, mask, box, cards = [], cardFiles = [], zooms = [], keys = [], keyFiles = [], totalMs, take, captureIn = CAPTURE_IN }) {
+// { startMs, ms } with `keyFiles` their pictures. The picture is composed at
+// `out` and written at `size` (quality.js).
+function videoGraph({ out, size = out, canvas, shadow, mask, box, cards = [], cardFiles = [], zooms = [], keys = [], keyFiles = [], totalMs, take, captureIn = CAPTURE_IN, cover = COVER }) {
   const inputs = [];
   const parts = [];
   const opener = cards.find((c) => c.first && !c.hold);
@@ -225,7 +239,7 @@ function videoGraph({ out, canvas, shadow, mask, box, cards = [], cardFiles = []
     ...backdrop,
     `[bg][w]overlay=x=${box.x}:y=${box.y}:eof_action=repeat${home}[v0]`,
   );
-  spans.forEach((span, i) => parts.push(...coverLayer(span, { out, box }, `s${i + 1}c`, `w${i + 1}c`, `cv${i}`)));
+  spans.forEach((span, i) => parts.push(...coverLayer(span, { out, box, cover }, `s${i + 1}c`, `w${i + 1}c`, `cv${i}`)));
   let last = "v0";
   const next = 4;
   if (zooms.length) {
@@ -288,8 +302,8 @@ function videoGraph({ out, canvas, shadow, mask, box, cards = [], cardFiles = []
   }
   inputs.push(...keyInputs);
   const count = inputs.filter((a) => a === "-i").length;
-  parts.push(`[${last}]${MASTER_OUT}[vout]`);
+  parts.push(`[${last}]${masterOut(out, size)}[vout]`);
   return { inputs, filter: parts.join(";"), label: "[vout]", count, tags: MASTER_TAGS };
 }
 
-module.exports = { FPS, COVER, frameBox, frameAssets, videoGraph, coverSpans, zoomStage, editZooms, CAPTURE_IN, SCREENCAST_IN, MASTER_OUT, MASTER_TAGS, STILL_OUT };
+module.exports = { FPS, COVER, coverFor, frameBox, pageBox, frameAssets, videoGraph, coverSpans, zoomStage, editZooms, CAPTURE_IN, SCREENCAST_IN, MASTER_OUT, MASTER_TAGS, STILL_OUT };

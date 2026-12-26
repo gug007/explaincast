@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { buildCues, toSrt, toVtt, transcript, wrap } = require("../skills/explaincast/scripts/lib/captions");
+const { buildCues, holdCues, toSrt, toVtt, transcript, wrap } = require("../skills/explaincast/scripts/lib/captions");
 const { chapters, chapterMarks } = require("../skills/explaincast/scripts/lib/chapters");
 
 const words = (text, step = 280) => text.split(" ").map((word, i) => ({ word, start: (i * step) / 1000, end: (i * step + 240) / 1000 }));
@@ -42,6 +42,24 @@ test("cues are ordered, never overlap, and fit two 42-character lines", () => {
   });
   assert.strictEqual(cues[0].startMs, 500);
   assert.ok(cues.at(-1).endMs <= 12800);
+});
+
+test("a caption stays until the next one starts, but not into a line with no words or past six seconds", () => {
+  const said = (id, startMs, text) => [{ id, startMs, ms: 2000 }, { id, text, words: words(text), ms: 2000 }];
+  const all = [
+    said("a", 500, "Open the settings page first."),
+    said("b", 3500, "Then press Save."),
+    [{ id: "card", startMs: 6000, ms: 2000 }, { id: "card", silent: true, ms: 2000 }],
+    said("c", 8000, "Wait for the list."),
+    said("d", 30000, "It is there."),
+  ];
+  const t = { totalMs: 33000, lines: all.map(([l]) => l) };
+  const spoken = all.map(([, l]) => l);
+  const before = buildCues(t, spoken);
+  const held = holdCues(before, t, spoken);
+  assert.deepStrictEqual(before.map((c) => c.endMs), [2160, 4600, 9380, 31100]);
+  assert.deepStrictEqual(held.map((c) => c.endMs), [3500, 6000, 14000, 33000]);
+  assert.deepStrictEqual(held.map((c) => [c.startMs, c.text]), before.map((c) => [c.startMs, c.text]));
 });
 
 test("SRT numbering and clock format", () => {

@@ -6,7 +6,7 @@
 | --- | --- |
 | `title` | The video's title |
 | `for` | `public`, `client` or `me` |
-| `target` | `{ type: "web", url \| file, cursor, colorScheme, clock, mock }` or `{ type: "window", app \| launch }`; both take `width`, `height` (default 1100×620 points, at most 1200×680). `file` is relative to the folder. `cursor: false` hides the drawn pointer. `launch` is `[command, ...args]`: a copy of its own, ended after the take, where `app` uses the running app's largest window. `clock` (web) is when the page's time starts, as in `"2026-03-14T10:00"` on this Mac's clock; it runs on from there, the same in every take. `mock` (web) answers requests instead of the server: `{ "**/api/user": "fixtures/user.json", "https://api.example.com/plan": { "name": "Team" } }`, a file from the folder or the JSON itself, and the first pattern that matches wins |
+| `target` | `{ type: "web", url \| file, device, cursor, colorScheme, clock, mock }` or `{ type: "window", app \| launch }`; both take `width`, `height` (default 1100×620 points, at most 1200×680). `device: "iphone"` (web) shows the page on a phone and sets its size (see On a phone). `file` is relative to the folder. `cursor: false` hides the drawn pointer. `launch` is `[command, ...args]`: a copy of its own, ended after the take, where `app` uses the running app's largest window. `clock` (web) is when the page's time starts, as in `"2026-03-14T10:00"` on this Mac's clock; it runs on from there, the same in every take. `mock` (web) answers requests instead of the server: `{ "**/api/user": "fixtures/user.json", "https://api.example.com/plan": { "name": "Team" } }`, a file from the folder or the JSON itself, and the first pattern that matches wins |
 | `treatment` | An idea video's plan, written before its page: `{ subject, look, scenes: [{ id, shows }] }`. Every scene it names is a `<section class="scene" id>` in the page ([idea-pages.md](idea-pages.md)) |
 | `narration` | `[{ id, text, chapter? }]`, one beat per id, in order. A line without `text` is a silent pause of `ms`. `chapter` names a chapter from that line on |
 | `brand` | The closing card's words; the end is `{ "id": "outro", "ms": 3200 }` with `s.card(brand, { hold: true })` |
@@ -17,7 +17,7 @@
 | `voice` | The narrator: `local` (the default: on this Mac, no key, English only) or `openai` (the cloud voice: more natural, any language, needs an OpenAI API key). One of their voices by name also works: `af_heart` (the local default), `am_michael`, `bf_emma`, `bm_george`; `marin` (OpenAI's default), `cedar`; or both, as in `openai/cedar`. A video already voiced keeps its narrator until `voice` names another or `--respeak` runs, and either one needs a new take |
 | `style` | The cloud voice's style prompt. The local voice has none |
 | `language` | The narration's language as a two-letter code: `en`, `ru`, `uk` or another. The cloud voice's transcript is told it, so a short Ukrainian line is not heard as Russian. Without it, a narration is taken as Russian or Ukrainian when its letters show it (ы, э or ё; і, ї, є or ґ; and none from outside that alphabet), and anything else, Bulgarian and Serbian included, is left to the transcript to guess. Set on a video already voiced, it keeps the clips, and the next take or `--speak-only` transcribes them again |
-| `quality` | `low` (1280×720, and a web page recorded without the time in which nothing moves), `normal` (the default: 2560×1440) or `high` (3840×2160, a web page recorded at 3x instead of 2x). It changes the picture only, and the vertical cut keeps its size. The next run renders the same take again when it is good enough for the new quality, and records one when it isn't |
+| `quality` | `low` (more compressed, a web page recorded without the time in which nothing moves, and no checks afterwards except for `hide` terms), `normal` (the default) or `high` (less compressed, and a web page recorded at 3x instead of 2x, so a zoom is sharper). The resolution and the sound are the same at each. The next run renders the same take again when it is good enough for the new quality, and records one when it isn't |
 | `music` | `true`, `false` or a file, overriding the audience |
 | `zooms` | Changes to recorded zooms, by the id the render log prints, applied with `--mux-only`: `{ "line#1": { scale, at, ms, drop } }` |
 | `cover` | `{ words, line, at, crop, style: "window" \| "closeup" }` or `{ image }`: the thumbnail. Without one, a public video's thumbnail is the opening card's words beside the window at the take's best still: a settled moment of a main view, full of content, with nothing the checks flag. The render log and `qa/report.json` give it as a `cover` to pin or change. `"card"` keeps the words alone |
@@ -53,9 +53,19 @@ The runner waits for each line's clip plus a short gap before the next beat. A b
 | `s.at("phrase")`, `s.hold(ms)`, `s.holdUntil(msIntoLine)`, `s.cueMs("phrase")` | The narration clock. `at` waits for a word, and warns when the beat is already past it |
 | `s.warn(kind, message)`, `s.frame(name)`, `s.log(m)` | Warnings reach the checks; `frame` writes an extra image to `frames/` |
 
-Web only: `s.page` is the Playwright page and `s.scrollTo(sel)` scrolls on camera. A target outside the view scrolls in by itself before a click or zoom. `s.upload(sel, files, { verify, ...click })` clicks the control that opens the file picker and picks `files` (paths from the video folder); a headless take draws no picker, so the file is simply there.
+Web only: `s.page` is the Playwright page and `s.scrollTo(sel)` scrolls on camera. A target outside the view scrolls in by itself before a click or zoom. When a click opens a new page, the next step waits for that page's stylesheets, for 5 s at most, and not for its images. A link or a script that would open a new tab opens in the recorded page instead, so go on there. A window opened at a size of its own, such as a sign-in, stays a window: it is not in the recording, and the report notes it. `s.upload(sel, files, { verify, ...click })` clicks the control that opens the file picker and picks `files` (paths from the video folder); a headless take draws no picker, so the file is simply there.
 
 At the end of every line, a web take warns when the pointer rests on a small control the line names, since it hides what the line is about.
+
+## On a phone
+
+With `"device": "iphone"` a web page gets 390×790 points under a drawn status bar, a touch screen and an iPhone's browser name, so it shows its mobile layout. The browser is still Chromium, so check anything only Safari does on a real phone.
+
+- `s.click` taps. `s.drag` swipes, inside one element too: `s.drag("#row", "#row", { at: [0.9, 0.5], dropAt: [0.1, 0.5], dragMs: 500, hold: 0 })`. Start a swipe up from content, not from a bar that stays put. `s.scrollTo` scrolls without a finger.
+- The finger is a soft dot, seen only while it moves or touches, so it never hides what a line is about. Nothing hovers.
+- No on-screen keyboard is drawn when a beat types, and `s.press` shows no key badge unless it has `badge: true`.
+- The whole phone is in the picture, so its text is small: `s.zoom` on what a line is about, at 1.6–2.
+- In the vertical cut the screen fills the picture. It follows the finger down, a zoom slides to its target without cropping the sides, and a tap that opens another screen goes back to the top.
 
 ## Idea pages
 
