@@ -239,7 +239,7 @@ test("--respeak speaks again a line whose text is unchanged, and a re-cut still 
   const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it.", start: 0.2, end: 0.4 }];
   const { audioDir, calls } = cloudVoice(t, heard);
   const narration = [{ id: "a", text: "Save it." }];
-  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, ...opts });
+  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE, ...opts });
   await voice().prepare(narration);
   assert.strictEqual(calls.length, 2);
   await voice().prepare(narration);
@@ -253,7 +253,7 @@ test("--respeak speaks again a line whose text is unchanged, and a re-cut still 
 test("a line the voice keeps getting wrong is spoken again on the next run, not kept", async (t) => {
   const heard = [];
   const { audioDir, calls } = cloudVoice(t, heard);
-  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {} });
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
   await assert.rejects(voice().prepare([{ id: "a", text: "Save it now." }]), /rephrase the line[\s\S]*the next run speaks the line again/);
   assert.strictEqual(calls.length, 6, "three tries");
   assert.ok(fs.existsSync(path.join(audioDir, "a.wav")), "the last try stays to be listened to");
@@ -261,4 +261,16 @@ test("a line the voice keeps getting wrong is spoken again on the next run, not 
   const [line] = await voice().prepare([{ id: "a", text: "Save it now." }]);
   assert.strictEqual(calls[6].url.split("/").at(-1), "speech");
   assert.strictEqual(line.words.length, 3);
+});
+
+test("a clip the word check rejected is not kept when the run stops before the next try", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, []);
+  const narration = [{ id: "a", text: "Save it now." }];
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  const reply = global.fetch;
+  global.fetch = async (...args) => (calls.length < 2 ? reply(...args) : new Response("no", { status: 400 }));
+  await assert.rejects(voice().prepare(narration), /400/);
+  global.fetch = reply;
+  await assert.rejects(voice().prepare(narration), /rephrase the line/);
+  assert.strictEqual(calls.length, 8, "one try, then three more");
 });

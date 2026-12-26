@@ -135,11 +135,11 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   // matches its text stops the run, since the new clip changes the timing.
   // `respeak` speaks even a line whose clip is for this very text, unless the
   // voice would only say it the same way again.
-  async function tts(line, { fresh = false, cachedOnly = false } = {}) {
+  async function tts(line, { cachedOnly = false } = {}) {
     const wav = path.join(audioDir, `${line.id}.wav`);
     const stamp = path.join(audioDir, `${line.id}.txt`);
     const key = `${head}\n${style}\n${spoken(line.text)}`;
-    const again = fresh || (respeak && engine.respeaks && !cachedOnly);
+    const again = respeak && engine.respeaks && !cachedOnly;
     if (!again && fs.existsSync(wav) && fs.existsSync(stamp)) {
       const had = fs.readFileSync(stamp, "utf8");
       if (had === key) return { wav, cached: true };
@@ -183,7 +183,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   async function speak(line, cachedOnly) {
     const heard = [];
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const { wav, cached } = await tts(line, { fresh: attempt > 1, cachedOnly });
+      const { wav, cached } = await tts(line, { cachedOnly });
       const w = await words(line, wav);
       const missed = missingWords(line, w);
       if (!missed.length) return { wav, words: w, cached };
@@ -195,14 +195,12 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
         console.log(`audio ${line.id}: the transcript misses "${missed.join(" ")}"; the report's voice check shows what was heard`);
         return { wav, words: w, cached };
       }
+      // Without its stamp a rejected clip is spoken again, by the next try or
+      // the next run; the clip itself stays to be listened to.
+      fs.rmSync(path.join(audioDir, `${line.id}.txt`), { force: true });
       heard.push(w.map((x) => x.word).join(" "));
       console.log(`audio ${line.id}: clip missed "${missed.join(" ")}", speaking again (${attempt}/3)`);
     }
-    // The last clip failed the check too. Without its stamp the next run
-    // speaks the line again rather than keeping that clip as if it were good;
-    // the clip itself stays to be listened to.
-    fs.rmSync(path.join(audioDir, `${line.id}.txt`), { force: true });
-    fs.rmSync(path.join(audioDir, `${line.id}.words.json`), { force: true });
     throw new Error(`audio ${line.id}: the voice keeps dropping words; rephrase the line.\n  text:  ${spoken(line.text)}\n${heard.map((h, i) => `  try ${i + 1}: ${h}`).join("\n")}\n  the last try is ${path.join(audioDir, `${line.id}.wav`)}; the next run speaks the line again`);
   }
 
