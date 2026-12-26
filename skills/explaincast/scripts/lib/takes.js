@@ -108,11 +108,11 @@ function promote(dir, take, media) {
 // What a recording depends on, as one hash: video.json without its
 // render-only keys or a line's "chapter", beats.js, every line's clip, word
 // onsets and where each written word falls in them, the files a mock answers
-// with, and for an idea, the page and the kit beside it. "heard" and
-// "pronounce" count only through those clips and word times, so an entry that
-// moves no cue leaves the take as good as new. `lines` are the narration as
-// voice.js prepared it.
-const BY_EFFECT = ["heard", "pronounce"];
+// with, and for an idea, the page and the kit beside it. "heard",
+// "pronounce" and "language" count only through those clips and word times,
+// so an entry that moves no cue leaves the take as good as new. `lines` are
+// the narration as voice.js prepared it.
+const BY_EFFECT = ["heard", "pronounce", "language"];
 function takeKey(dir, video, lines) {
   const h = crypto.createHash("sha1");
   const file = (f) => h.update(`\n${f}\n`).update(fs.existsSync(f) ? fs.readFileSync(f) : "missing");

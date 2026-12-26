@@ -3,9 +3,9 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { makeVoice, narratorOf, namesIn, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
+const { makeVoice, narratorOf, namesIn, speaker, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
 const { userSettings } = require("../skills/explaincast/scripts/lib/settings");
-const { post } = require("../skills/explaincast/scripts/lib/openai");
+const { post, transcribe } = require("../skills/explaincast/scripts/lib/openai");
 const { wav } = require("../skills/explaincast/scripts/lib/local");
 
 // A day before OpenAI's speech endpoint stops working.
@@ -84,10 +84,10 @@ test("post gives up after three tries and returns the last reply", async (t) => 
   assert.strictEqual(f.calls.length, 3);
 });
 
-function tmpVoice(t) {
+function tmpVoice(t, opts = {}) {
   const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-voice-"));
   t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
-  return makeVoice({ audioDir, voice: "marin", style: "plain", today: BEFORE });
+  return makeVoice({ audioDir, voice: "marin", style: "plain", today: BEFORE, ...opts });
 }
 
 test("a dry run estimates every unspoken line, in the narration's order", async (t) => {
@@ -197,7 +197,7 @@ function cloudVoice(t, heard) {
   const calls = [];
   global.fetch = async (url, init) => {
     const form = init.body instanceof FormData;
-    calls.push({ url, auth: init.headers.Authorization, body: typeof init.body === "string" ? JSON.parse(init.body) : null, ...(form && { prompt: init.body.get("prompt") }) });
+    calls.push({ url, auth: init.headers.Authorization, body: typeof init.body === "string" ? JSON.parse(init.body) : null, ...(form && { prompt: init.body.get("prompt"), language: init.body.get("language") }) });
     return url.endsWith("/speech") ? new Response(wav(new Float32Array(12000).fill(0.1))) : new Response(JSON.stringify({ words: heard }));
   };
   return { audioDir, calls };
@@ -235,11 +235,27 @@ test("a word said as pronounce asks, and written as written, is no reason to spe
   assert.strictEqual(calls[1].prompt, "Claude, lpm");
 });
 
+test("pronounce matches a whole word in any script, and only a whole word", () => {
+  const say = speaker({ замок: "за́мок", мука: "му́ка", nginx: "engine x", "C++": "C plus plus" });
+  assert.strictEqual(say("Открой замок, потом *мука*."), "Открой за́мок, потом му́ка.");
+  assert.strictEqual(say("Замочек и замоки не трогаем, мукой тоже."), "Замочек и замоки не трогаем, мукой тоже.");
+  assert.strictEqual(say("Run nginx's config, not nginxy."), "Run engine x's config, not nginxy.");
+  assert.strictEqual(say("Write C++ code."), "Write C plus plus code.");
+  assert.strictEqual(namesIn("Откройте замок.", { замок: "за́мок" }), "замок");
+});
+
+test("a pronounce entry that starts or ends with a symbol matches inside a word there", () => {
+  const say = speaker({ ".js": " JS", ".NET": " dot net", "C++": "C plus plus" });
+  assert.strictEqual(say("Run it in Node.js, or ASP.NET."), "Run it in Node JS, or ASP dot net.");
+  assert.strictEqual(say("Not a .json file, nor C++17."), "Not a .json file, nor C plus plus17.");
+  assert.strictEqual(namesIn("then run node.js", { ".js": " JS" }), "node.js, .js");
+});
+
 test("--respeak speaks again a line whose text is unchanged, and a re-cut still never speaks", async (t) => {
   const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it.", start: 0.2, end: 0.4 }];
   const { audioDir, calls } = cloudVoice(t, heard);
   const narration = [{ id: "a", text: "Save it." }];
-  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, ...opts });
+  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE, ...opts });
   await voice().prepare(narration);
   assert.strictEqual(calls.length, 2);
   await voice().prepare(narration);
@@ -253,7 +269,7 @@ test("--respeak speaks again a line whose text is unchanged, and a re-cut still 
 test("a line the voice keeps getting wrong is spoken again on the next run, not kept", async (t) => {
   const heard = [];
   const { audioDir, calls } = cloudVoice(t, heard);
-  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {} });
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
   await assert.rejects(voice().prepare([{ id: "a", text: "Save it now." }]), /rephrase the line[\s\S]*the next run speaks the line again/);
   assert.strictEqual(calls.length, 6, "three tries");
   assert.ok(fs.existsSync(path.join(audioDir, "a.wav")), "the last try stays to be listened to");
@@ -273,6 +289,35 @@ test("a hide term in a line or in the style stops the cloud voice before anythin
   await voice().prepare([{ id: "a", text: "Позвоните Иванову завтра." }], { dry: true });
 });
 
+test("a hide term stops a clip spoken before from going out to have its words timed", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, [{ word: "Acme.", start: 0, end: 0.3 }]);
+  const narration = [{ id: "a", text: "Acme." }];
+  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "Sound like Acme.", env: {}, today: BEFORE, ...opts });
+  await voice().prepare(narration);
+  assert.strictEqual(calls.length, 2);
+  const stopped = /nothing was sent to OpenAI[\s\S]*line "a": "Acme"/;
+  const newLanguage = { hide: ["Acme"], language: "en", languageSet: true };
+  await assert.rejects(voice(newLanguage).prepare(narration), stopped, "a transcript made without the language is made again");
+  await voice(newLanguage).prepare(narration, { cachedOnly: true });
+  await voice({ hide: ["Acme"] }).prepare(narration);
+  fs.rmSync(path.join(audioDir, "a.words.json"));
+  await assert.rejects(voice({ hide: ["Acme"] }).prepare(narration), stopped);
+  await assert.rejects(voice({ hide: ["Acme"] }).prepare(narration, { cachedOnly: true }), stopped, "a re-cut");
+  assert.strictEqual(calls.length, 2, "nothing went out again");
+  await voice({ hide: ["Other"] }).prepare(narration);
+  assert.strictEqual(calls.length, 3);
+  assert.ok(console.log.mock.calls.some((c) => c.arguments[0] === "OpenAI: 1 clip(s) spoken before go there to have their words timed"));
+});
+
+test("a clip goes to the transcriber without its line's id, which may be a name", async (t) => {
+  const { audioDir } = cloudVoice(t, []);
+  let file;
+  global.fetch = async (_, { body }) => ((file = body.get("file")), new Response('{"words":[]}'));
+  fs.writeFileSync(path.join(audioDir, "acme.wav"), "clip");
+  await transcribe(path.join(audioDir, "acme.wav"), { label: "words acme" });
+  assert.strictEqual(file.name, "line.wav");
+});
+
 test("the cloud voice says how many lines go to OpenAI", async (t) => {
   const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it.", start: 0.2, end: 0.4 }];
   const { audioDir } = cloudVoice(t, heard);
@@ -282,4 +327,93 @@ test("the cloud voice says how many lines go to OpenAI", async (t) => {
   assert.deepStrictEqual(said(), ["OpenAI: 1 line(s) go there, each with the voice's style"]);
   await voice().prepare([{ id: "a", text: "Save it." }, { id: "b", text: "Save it." }]);
   assert.match(said().at(-1), /^OpenAI: 1 line\(s\) go there.*; 1 spoken before stay as they are$/);
+});
+
+test("a clip the word check rejected is not kept when the run stops before the next try", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, []);
+  const narration = [{ id: "a", text: "Save it now." }];
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  const reply = global.fetch;
+  global.fetch = async (...args) => (calls.length < 2 ? reply(...args) : new Response("no", { status: 400 }));
+  await assert.rejects(voice().prepare(narration), /400/);
+  global.fetch = reply;
+  await assert.rejects(voice().prepare(narration), /rephrase the line/);
+  assert.strictEqual(calls.length, 8, "one try, then three more");
+});
+
+test("a name the transcript spells its own way is no reason to pay for the line again", async (t) => {
+  const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const ru = cloudVoice(t, said("Откройте Gravana."));
+  await makeVoice({ audioDir: ru.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Откройте Grafana." }]);
+  assert.strictEqual(ru.calls.length, 2, "spoken once, not three times and then stopped");
+  const en = cloudVoice(t, said("Then turn on Старт он клик."));
+  await makeVoice({ audioDir: en.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Then turn on Start on click." }]);
+  assert.strictEqual(en.calls.length, 2);
+});
+
+test("a swallowed ending, or something else said, still has the line spoken again", async (t) => {
+  const swallowed = cloudVoice(t, ["Save", "it", "now."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  const voice = (audioDir) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  await assert.rejects(voice(swallowed.audioDir).prepare([{ id: "a", text: "Save it now. Then close the window." }]), /rephrase the line/);
+  assert.strictEqual(swallowed.calls.length, 6, "three tries");
+});
+
+test("a long run heard as other words has the line spoken again", async (t) => {
+  const differs = cloudVoice(t, ["Open", "the", "big", "red", "menu", "on", "the", "left", "today."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  await assert.rejects(makeVoice({ audioDir: differs.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Open the settings page and pick your plan today." }]), /rephrase the line/);
+  assert.strictEqual(differs.calls.length, 6);
+});
+
+test("a sum whose currency the transcript writes as a sign is no reason to pay for the line again", async (t) => {
+  const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const ru = cloudVoice(t, said("Цена $34 в месяц."));
+  await makeVoice({ audioDir: ru.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Цена 34 доллара в месяц." }]);
+  assert.strictEqual(ru.calls.length, 2, "spoken once");
+  const en = cloudVoice(t, said("It costs $100."));
+  await makeVoice({ audioDir: en.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "It costs 100 dollars." }]);
+  assert.strictEqual(en.calls.length, 2, "a currency at the end of the line doesn't count as a lost ending");
+});
+
+test("a last sentence heard only as other words was swallowed, so the line is spoken again", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, ["Save", "it", "now.", "Thank", "you."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  await assert.rejects(makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Save it now. Then close the window." }]), /rephrase the line/);
+  assert.strictEqual(calls.length, 6, "three tries");
+});
+
+test("the transcriber is told the video's language", async (t) => {
+  const heard = [{ word: "Натисніть", start: 0, end: 0.4 }, { word: "Зберегти.", start: 0.4, end: 0.9 }];
+  const { audioDir, calls } = cloudVoice(t, heard);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, language: "uk", today: BEFORE }).prepare([{ id: "a", text: "Натисніть Зберегти." }]);
+  assert.strictEqual(calls[1].language, "uk");
+});
+
+test("a video with no language sends the transcriber none, as before", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, [{ word: "Save.", start: 0, end: 0.3 }]);
+  await makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Save." }]);
+  assert.strictEqual(calls[1].language, null);
+});
+
+test("setting the language on a voiced video transcribes its clips again, once, and never speaks them", async (t) => {
+  const heard = [{ word: "Натисніть", start: 0, end: 0.4 }, { word: "Зберегти.", start: 0.4, end: 0.9 }];
+  const { audioDir, calls } = cloudVoice(t, heard);
+  const narration = [{ id: "a", text: "Натисніть Зберегти." }];
+  const run = (opts, how) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE, ...opts }).prepare(narration, how);
+  const set = { language: "uk", languageSet: true };
+  await run({});
+  assert.strictEqual(calls.length, 2);
+  await run({ language: "uk" });
+  assert.strictEqual(calls.length, 2, "a guess keeps the transcript");
+  for (const how of [{ dry: true }, { cachedOnly: true }]) assert.deepStrictEqual((await run(set, how))[0].words, heard);
+  assert.strictEqual(calls.length, 2, "a dry run and a re-cut call nothing");
+  const [line] = await run(set);
+  assert.deepStrictEqual(line.words, heard);
+  assert.deepStrictEqual(calls.slice(2).map((c) => [c.url.split("/").pop(), c.language]), [["transcriptions", "uk"]]);
+  await run(set);
+  await run({});
+  assert.strictEqual(calls.length, 3, "and the new one is kept");
+});
+
+test("a dry run estimates a Russian or Ukrainian line at their slower pace per word", async (t) => {
+  const [line] = await tmpVoice(t, { language: "ru" }).prepare([{ id: "a", text: "Раз два три четыре." }], { dry: true });
+  assert.strictEqual(line.ms, 4 * 480 + 500);
 });

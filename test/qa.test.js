@@ -33,3 +33,13 @@ test("a hide term is found on screen whatever its apostrophe, accents or ё", ()
   assert.deepStrictEqual(found("Open Café Nero", "cafe nero"), ["hide:cafe nero"]);
   assert.deepStrictEqual(found("Open the settings", "Acme"), []);
 });
+
+test("a take's notes are NOTEs in the report, and only its warnings are WARNs", () => {
+  const { takeChecks } = require("../skills/explaincast/scripts/lib/qa");
+  const note = { kind: "page", line: "open", message: '"Total" is under #dialog as the line ends' };
+  assert.deepStrictEqual(takeChecks({ notes: [note] }).map((c) => c.level), ["OK", "NOTE"]);
+  assert.match(takeChecks({ notes: [note] })[1].message, /under #dialog .*\(line "open"\)$/);
+  const warning = { kind: "click", line: "save", message: "click on Save did not take" };
+  assert.deepStrictEqual(takeChecks({ warnings: [warning], notes: [note] }).map((c) => c.level), ["WARN", "NOTE"]);
+  assert.deepStrictEqual(takeChecks({}).map((c) => c.level), ["OK"]);
+});

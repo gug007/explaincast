@@ -133,3 +133,9 @@ test("a hide term in the title or the narration is a warning, since the video wo
   const ru = { ...ok, title: "Как крутить колеса", hide: ["Колесо"] };
   assert.match(checkVideo(ru, okBeats).warnings.join("\n"), /"Колесо" \(video.json hide\) is in the title/);
 });
+
+test("a language is a two-letter code", () => {
+  assert.deepStrictEqual(checkVideo({ ...ok, language: "uk" }, okBeats), { errors: [], warnings: [] });
+  assert.match(checkVideo({ ...ok, language: "Ukrainian" }, okBeats).errors.join("\n"), /"language" is a two-letter code/);
+  assert.match(checkVideo({ ...ok, language: "ua" }, okBeats).errors.join("\n"), /got "ua"; Ukrainian is "uk"/);
+});

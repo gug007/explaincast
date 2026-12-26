@@ -5,20 +5,23 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { alignWords, heardTable, hideTerms, mentions } = require("./words");
+const { norm, alignWords, gapRuns, heardTable, hideTerms, mentions } = require("./words");
 const { userSettings } = require("./settings");
+const { wordMs } = require("./language");
 const { parseVoice, engineOfModel } = require("./narrators");
 const { findModel, isRetired, localDate } = require("./models");
 const { KEYS } = require("./keys");
 
 const SILENT_MS = 3000;
 
-// Where a cloud voice sends a line: the provider whose API key it speaks
-// with, and any other its engine names. null for the local voice, which needs
-// no key and sends nothing.
-function sendsTo(engine) {
-  if (!engine.key) return null;
-  return [engine.key, ...(engine.alsoSendsTo?.() ?? [])].map((account) => KEYS[account].name).join(" and ");
+// The providers of some accounts in keys.js, each once: "Gemini and OpenAI".
+const providers = (accounts) => [...new Set(accounts.filter(Boolean))].map((a) => KEYS[a].name).join(" and ");
+
+// Where the last sentence of `text` starts among its words (norm()), or -1
+// for a text of one sentence.
+function lastSentenceAt(text) {
+  const sentences = text.trim().split(/(?<=[.!?…])\s+/);
+  return sentences.length > 1 ? norm(sentences.slice(0, -1).join(" ")).length : -1;
 }
 
 // Who spoke the clips already in `audioDir`, from their stamps.
@@ -85,8 +88,15 @@ async function mapLimit(items, limit, fn) {
 
 // video.json "pronounce" swaps a word for how the voice should say it (the
 // captions keep the written one); `*word*` marks a highlight, never read aloud.
+// A word ends where letters end in any script: \b knows only Latin ones, so
+// "замок" never matched. A symbol at an entry's edge ends the word itself, so
+// ".js" matches in "Node.js".
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const wordRe = (word, flags) => new RegExp(`\\b${escapeRe(word)}\\b`, flags);
+const wordRe = (word, flags = "") => {
+  const before = /^[\p{L}\p{N}_]/u.test(word) ? "(?<![\\p{L}\\p{N}_])" : "";
+  const after = /[\p{L}\p{N}_]$/u.test(word) ? "(?![\\p{L}\\p{N}_])" : "";
+  return new RegExp(before + escapeRe(word) + after, `${flags}u`);
+};
 function speaker(pronounce = {}) {
   const rules = Object.entries(pronounce).map(([word, say]) => [wordRe(word, "g"), say]);
   return (text) => rules.reduce((t, [re, say]) => t.replace(re, say), text.replace(/\*/g, ""));
@@ -112,8 +122,12 @@ function namesIn(text, pronounce) {
 
 // `tempo` speeds a clip up after it is spoken (pitch kept), before its words
 // are timed, so the onsets match what plays. `hide` (video.json) are terms
-// that must not leave this Mac in what a cloud voice is sent.
-function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, hide, env, settings, today = localDate() }) {
+// that must not leave this Mac in what a cloud voice is sent. `language`
+// (language.js) goes to the transcriber, which guesses without it, and paces a
+// dry run's estimate. `languageSet` says video.json names it: a transcript made
+// without it is then made again, which a guess is no reason for, as it could
+// move a take's cues.
+function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, tempo = 1, pronounce, heard, hide, language, languageSet = false, env, settings, today = localDate() }) {
   const narrator = narratorOf({ voice: setting, audioDir, respeak, env, settings, today });
   const { engine, voice } = narrator;
   const style = engine.styled ? styled : "";
@@ -122,11 +136,21 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   // A voice can swallow a short closing sentence; a clip has to carry every
   // word (in particular the last ones). A word the transcript writes as
   // written rather than as "pronounce" has it said ("LPM" for "l p m") counts.
+  // So does a word heard as a few other words, a name the transcript spells
+  // its own way ("Loop" as "лоб"): speaking the line again would not change
+  // the spelling, only the bill, and the report's voice check notes it. So
+  // does a currency's name the transcript wrote as a sign ("$34"). But a last
+  // sentence heard only as other words was most likely swallowed, and Whisper
+  // made words up in its place ("Then close the window." as "Thank you.").
   function missingWords(line, words) {
-    const { all, times } = alignWords(spoken(line.text), words, table);
-    const missed = all.filter((_, i) => times[i] == null);
-    const tailLost = times.slice(-2).some((t) => t == null);
-    return missed.length > all.length * 0.15 || tailLost ? missed : [];
+    const text = spoken(line.text);
+    const aligned = alignWords(text, words, table);
+    const last = lastSentenceAt(text);
+    const ends = (r) => last > 0 && r.i <= last && r.end === aligned.all.length - 1;
+    const runs = gapRuns(aligned).filter((r) => r.kind === "skipped" || r.kind === "differs" || (r.kind === "spelling" && ends(r)));
+    const missed = runs.flatMap((r) => aligned.all.slice(r.i, r.end + 1));
+    const tailLost = runs.some((r) => r.end >= aligned.all.length - 2);
+    return missed.length > aligned.all.length * 0.15 || tailLost ? missed : [];
   }
   fs.mkdirSync(audioDir, { recursive: true });
   const head = tempo === 1 ? `${engine.model}/${voice}` : `${engine.model}/${voice}@${tempo}`;
@@ -157,9 +181,9 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
 
   // `cachedOnly` (a re-cut) never speaks: a line whose clip no longer
   // matches its text stops the run, since the new clip changes the timing.
-  async function tts(line, { fresh = false, cachedOnly = false } = {}) {
+  async function tts(line, { cachedOnly = false } = {}) {
     const { wav, stamp, key } = clipOf(line);
-    const kept = !fresh && onDisk(line, cachedOnly);
+    const kept = onDisk(line, cachedOnly);
     if (kept === "style") console.log(`audio ${line.id}: keeping the clip spoken with the previous style (--respeak to re-speak)`);
     if (kept) return { wav, cached: true };
     if (cachedOnly) {
@@ -183,11 +207,24 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
     return { wav, cached: false };
   }
 
-  async function words(line, wav) {
+  // The transcript on disk, or null. The file is the list of words, or
+  // { language, words } when the transcriber was told a language. `stale`: made
+  // without the language video.json names, so made again, but not by a re-cut.
+  function transcriptOf(line, cachedOnly) {
     const file = path.join(audioDir, `${line.id}.words.json`);
-    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
-    const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce) });
-    fs.writeFileSync(file, JSON.stringify(out));
+    if (!fs.existsSync(file)) return null;
+    const had = JSON.parse(fs.readFileSync(file, "utf8"));
+    const stale = languageSet && !engine.englishOnly && had.language !== language;
+    return stale && !cachedOnly ? null : { words: had.words ?? had, stale };
+  }
+
+  async function words(line, wav, cachedOnly) {
+    const file = path.join(audioDir, `${line.id}.words.json`);
+    const had = transcriptOf(line, cachedOnly);
+    if (had?.stale) console.log(`audio ${line.id}: keeping the transcript made before "language" was "${language}" (--speak-only makes it again)`);
+    if (had) return had.words;
+    const out = await engine.transcribe(wav, { label: `words ${line.id}`, names: namesIn(line.text, pronounce), language });
+    fs.writeFileSync(file, JSON.stringify(language ? { language, words: out } : out));
     return out;
   }
 
@@ -197,8 +234,8 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   async function speak(line, cachedOnly) {
     const heard = [];
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const { wav, cached } = await tts(line, { fresh: attempt > 1, cachedOnly });
-      const w = await words(line, wav);
+      const { wav, cached } = await tts(line, { cachedOnly });
+      const w = await words(line, wav, cachedOnly);
       const missed = missingWords(line, w);
       if (!missed.length) return { wav, words: w, cached };
       if (cached) {
@@ -209,34 +246,39 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
         console.log(`audio ${line.id}: the transcript misses "${missed.join(" ")}"; the report's voice check shows what was heard`);
         return { wav, words: w, cached };
       }
+      // Without its stamp a rejected clip is spoken again, by the next try or
+      // the next run; the clip itself stays to be listened to.
+      fs.rmSync(path.join(audioDir, `${line.id}.txt`), { force: true });
       heard.push(w.map((x) => x.word).join(" "));
       console.log(`audio ${line.id}: clip missed "${missed.join(" ")}", speaking again (${attempt}/3)`);
     }
-    // The last clip failed the check too. Without its stamp the next run
-    // speaks the line again rather than keeping that clip as if it were good;
-    // the clip itself stays to be listened to.
-    fs.rmSync(path.join(audioDir, `${line.id}.txt`), { force: true });
-    fs.rmSync(path.join(audioDir, `${line.id}.words.json`), { force: true });
     throw new Error(`audio ${line.id}: the voice keeps dropping words; rephrase the line.\n  text:  ${spoken(line.text)}\n${heard.map((h, i) => `  try ${i + 1}: ${h}`).join("\n")}\n  the last try is ${path.join(audioDir, `${line.id}.wav`)}; the next run speaks the line again`);
   }
 
-  // What a cloud voice is about to be sent: the text of every line it speaks,
-  // as written and as said, and the style with each. A "hide" term there stops
-  // the run before anything leaves this Mac; else it says how much goes.
-  function beforeSending(lines, to) {
-    const outgoing = lines.filter((l) => !onDisk(l));
-    if (!outgoing.length) return;
+  // What is about to leave this Mac: the text of every line a cloud voice
+  // speaks, as written and as said, with the style, and every clip spoken before
+  // that has to have its words timed, which carries the line's names again. A
+  // "hide" term there stops the run before anything is sent; else it says how
+  // much goes. The local voice needs no key and sends nothing.
+  function beforeSending(lines, cachedOnly) {
+    const speaks = engine.key;
+    const times = engine.timedBy ? engine.timedBy() : engine.key;
+    const toSpeak = speaks && !cachedOnly ? lines.filter((l) => !onDisk(l)) : [];
+    const toTime = times ? lines.filter((l) => onDisk(l, cachedOnly) && !transcriptOf(l, cachedOnly)) : [];
+    if (!toSpeak.length && !toTime.length) return;
+    const to = providers([toSpeak.length && speaks, times]);
     const terms = hideTerms(hide);
     const found = (text) => terms.filter((t) => mentions(text, t));
     const leaks = [
-      ...outgoing.flatMap((l) => found(`${l.text} ${spoken(l.text)}`).map((t) => `line "${l.id}": "${t}"`)),
-      ...found(style || "").map((t) => `the voice's style: "${t}"`),
+      ...[...toSpeak, ...toTime].flatMap((l) => found(`${l.text} ${spoken(l.text)}`).map((t) => `line "${l.id}": "${t}"`)),
+      ...(toSpeak.length ? found(style || "") : []).map((t) => `the voice's style: "${t}"`),
     ];
     if (leaks.length) {
       throw new Error(`nothing was sent to ${to}: a video.json "hide" term is in what it would be sent\n  ${leaks.join("\n  ")}\nReword it, or take the term out of "hide" if it may leave this Mac`);
     }
-    const rest = lines.length - outgoing.length;
-    console.log(`${to}: ${outgoing.length} line(s) go there${style ? ", each with the voice's style" : ""}${rest ? `; ${rest} spoken before stay as they are` : ""}`);
+    const rest = lines.length - toSpeak.length - toTime.length;
+    if (toSpeak.length) console.log(`${to}: ${toSpeak.length} line(s) go there${style ? ", each with the voice's style" : ""}${rest ? `; ${rest} spoken before stay as they are` : ""}`);
+    if (toTime.length) console.log(`${providers([times])}: ${toTime.length} clip(s) spoken before go there to have their words timed`);
   }
 
   // A dry run uses the real length of a line that has been spoken as it stands.
@@ -257,13 +299,12 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
       const no = line.text && engine.cannotSay?.(spoken(line.text));
       if (no) throw new Error(`line "${line.id}": ${no}`);
     }
-    const to = !dry && !cachedOnly && sendsTo(engine);
-    if (to) beforeSending(narration.filter((l) => l.text), to);
+    if (!dry) beforeSending(narration.filter((l) => l.text), cachedOnly);
     return mapLimit(narration, engine.jobs, async (line) => {
       if (!line.text) return { ...line, ms: line.ms ?? SILENT_MS, silent: true };
       if (dry && !hasClip(line)) {
         const count = line.text.split(/\s+/).length;
-        return { ...line, ms: Math.round((count * 370) / tempo) + 500 };
+        return { ...line, ms: Math.round((count * wordMs(language)) / tempo) + 500 };
       }
       const { wav, words: w, cached } = await speak(line, cachedOnly || dry);
       const ms = durationMs(wav);

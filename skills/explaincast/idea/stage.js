@@ -51,7 +51,16 @@
     return prefix + value.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places }) + suffix;
   }
 
-  if (typeof module === "object" && module.exports) module.exports = { ICONS, countText };
+  // One line's end, for the empty-stage warning: `count` mostly empty lines so
+  // far, and where the content ends. Warns on the second mostly empty line
+  // only, never on a full line after it.
+  function emptyStage(count, { right, bottom }, W, H) {
+    const empty = bottom < H * 0.62 || right < W * 0.62;
+    if (empty) count++;
+    return { count, warn: empty && count === 2 };
+  }
+
+  if (typeof module === "object" && module.exports) module.exports = { ICONS, countText, emptyStage };
   if (typeof document === "undefined") return;
 
   const UI_BOX = ".ui-field, .ui-btn, .ui-item, .ui-tag, .ui-switch, .ui-card, .ui-bar, .ui-side, .ui-main, .sv";
@@ -322,6 +331,27 @@
     return true;
   };
 
+  // What covers `p`'s text where `hit` is on top of it: the outermost element
+  // there that is not around the text, if it paints over it solidly (an opaque
+  // background, an image). A layer the text shows through doesn't cover it:
+  // a dialog's dimming backdrop, a half-transparent panel, a drawing over text
+  // (SVG: a strike, a tick), a window's scrim, or an element marked
+  // data-lint-ok.
+  const alphaOf = (color) => parseFloat(/^rgba\(.*,(.+)\)$/.exec(color)?.[1] ?? 1);
+  function coverOf(hit, p) {
+    if (!hit || p.contains(hit) || hit.contains(p) || hit.closest("svg, .ui-scrim, [data-lint-ok]")) return null;
+    const layers = [hit];
+    while (!layers[0].parentElement.contains(p)) layers.unshift(layers[0].parentElement);
+    let opacity = 1;
+    for (const n of layers) {
+      const cs = getComputedStyle(n);
+      opacity *= +cs.opacity;
+      if (opacity >= 0.9 && (/^(IMG|VIDEO|CANVAS)$/.test(n.tagName) || alphaOf(cs.backgroundColor) >= 0.9)) return layers[0];
+    }
+    return null;
+  }
+  const nameOf = (n) => (n.id ? `#${n.id}` : n.classList.length ? `.${n.classList[0]}` : n.tagName.toLowerCase());
+
   // Everything on the stage that a viewer could tell apart: what shows, where, and what it says.
   function look() {
     const parts = [];
@@ -334,9 +364,11 @@
     return parts.join("\n");
   }
 
-  // What a reviewer would flag on screen right now, each issue once per take.
-  // The recorder calls it once at the end of every line, with the line's id and
-  // whether a card covers the page.
+  // What a reviewer would flag on screen right now, each issue once per take:
+  // a warning as a string, or { note } for what is worth a look in the report
+  // but stops nothing (text under another element). The recorder calls it once
+  // at the end of every line, with the line's id and whether a card covers the
+  // page.
   function lint({ line = null, covered = false } = {}) {
     const issues = failures.splice(0);
     const W = innerWidth, H = innerHeight;
@@ -346,22 +378,35 @@
     const header = [document.querySelector(".headline"), document.querySelector(".chapters")].filter(Boolean).map((n) => n.getBoundingClientRect());
     const overlap = (r, s, pad = 4) => r.left + pad < s.right && s.left + pad < r.right && r.top + pad < s.bottom && s.top + pad < r.bottom;
     const range = document.createRange();
+    const hidden = new Map();
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let t = walker.nextNode(); t; t = walker.nextNode()) {
       const text = t.textContent.trim();
       const p = t.parentElement;
       if (!text || !p || p.closest("svg, script, style, [data-lint-ok]") || !shown(p)) continue;
-      const size = parseFloat(getComputedStyle(p).fontSize);
+      const cs = getComputedStyle(p);
+      const size = parseFloat(cs.fontSize);
       if (size < 15) issues.push(`"${text.slice(0, 40)}" is ${size}px; stage text needs 15px or more to stay readable`);
       const r = p.getBoundingClientRect();
       if (r.right > W + 1 || r.bottom > H + 1 || r.left < -1 || r.top < -1) issues.push(`"${text.slice(0, 40)}" runs off the stage`);
       if (p.closest(".scene") && !p.closest(".screen") && header.some((h) => overlap(r, h, 0))) issues.push(`"${text.slice(0, 40)}" runs into the headline; start a scene's content below ${Math.ceil(Math.max(...header.map((h) => h.bottom)))} points`);
+      range.selectNodeContents(t);
+      if (cs.pointerEvents !== "none") {
+        const tr = range.getClientRects()[0];
+        const cover = tr && coverOf(document.elementFromPoint(tr.left + tr.width / 2, tr.top + tr.height / 2), p);
+        if (cover) hidden.set(cover, [...(hidden.get(cover) || []), text.slice(0, 40)]);
+      }
       const box = p.closest(".screen") && !p.closest(".newtag") && p.closest(UI_BOX);
       if (box) {
-        range.selectNodeContents(t);
         const tr = range.getBoundingClientRect(), br = box.getBoundingClientRect();
         if (tr.right > br.right + 1 || tr.bottom > br.bottom + 1 || tr.left < br.left - 1) issues.push(`"${text.slice(0, 40)}" runs out of its ${box.classList[0]} in #${p.closest(".screen").id}; shorten it or give the box room`);
       }
+    }
+    for (const [cover, texts] of hidden) {
+      const said = texts.slice(0, 2).map((x) => `"${x}"`).join(", ") + (texts.length > 2 ? ` and ${texts.length - 2} more` : "");
+      const [are, they, them] = texts.length > 1 ? ["are", "they", "them"] : ["is", "it", "it"];
+      // A note, not a warning: a dialog or a window over text is often meant.
+      issues.push({ note: `${said} ${are} under ${nameOf(cover)} as the line ends; if ${they} should show, raise ${them} (z-index) or move one of them` });
     }
     const boxes = [...document.querySelectorAll(".screen")].filter(shown);
     for (const b of boxes) {
@@ -380,10 +425,12 @@
     const content = [...rects.map((x) => x.r), ...drawn.map((n) => n.getBoundingClientRect())];
     if (content.length) {
       const bottom = Math.max(...content.map((r) => r.bottom)), right = Math.max(...content.map((r) => r.right));
-      if (bottom < H * 0.62 || right < W * 0.62) emptyLines++;
-      if (emptyLines === 2) issues.push(`most of the stage stays empty (content ends at ${Math.round(right)}×${Math.round(bottom)} of ${W}×${H}); give the scene the whole stage under the headline`);
+      const seen = emptyStage(emptyLines, { right, bottom }, W, H);
+      emptyLines = seen.count;
+      if (seen.warn) issues.push(`most of the stage stays empty (content ends at ${Math.round(right)}×${Math.round(bottom)} of ${W}×${H}); give the scene the whole stage under the headline`);
     }
-    return issues.filter((m) => !reported.has(m) && reported.add(m));
+    const keyOf = (m) => m.note ?? m;
+    return issues.filter((m) => !reported.has(keyOf(m)) && reported.add(keyOf(m)));
   }
 
   // Registers the page's steps as window.go(name) and sets window.ready once laid out.

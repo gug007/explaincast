@@ -10,7 +10,8 @@ const google = require("../skills/explaincast/scripts/lib/google");
 const { findModel } = require("../skills/explaincast/scripts/lib/models");
 const { pcmWav, wavPcm } = require("../skills/explaincast/scripts/lib/pcm");
 const { makeVoice } = require("../skills/explaincast/scripts/lib/voice");
-const { wav } = require("../skills/explaincast/scripts/lib/local");
+const local = require("../skills/explaincast/scripts/lib/local");
+const { wav } = local;
 
 const BEFORE = "2026-12-10";
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
@@ -257,7 +258,10 @@ test("a hide term stops each of the four cloud voices before anything is sent, a
 test("the local voice sends nothing, so a hide term in a line doesn't stop it", async (t) => {
   const audioDir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-cloud-"));
   t.after(() => fs.rmSync(audioDir, { recursive: true, force: true }));
+  t.mock.method(console, "log", () => {});
+  t.mock.method(local, "speak", async () => CLIP);
+  t.mock.method(local, "transcribe", async () => HEARD);
   const voice = makeVoice({ audioDir, voice: "local", style: "plain", env: {}, today: BEFORE, hide: ["Acme"] });
-  const [line] = await voice.prepare([{ id: "a", text: "Open Acme now." }], { dry: true });
-  assert.ok(line.ms > 0);
+  await voice.prepare([{ id: "a", text: "Open Acme now." }]);
+  assert.strictEqual(local.speak.mock.callCount(), 1);
 });
