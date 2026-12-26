@@ -118,6 +118,13 @@ test("the transcript is the script, a paragraph a line, under its chapters", () 
   assert.strictEqual(plain, "Video\n\nFirst, this.\n\nThen that.\n\nLast one.\n");
 });
 
+test("a Russian or Ukrainian caption line never ends on a preposition or a conjunction", () => {
+  assert.strictEqual(wrap("Откройте настройки шаблона и включите галочку на панели"), "Откройте настройки шаблона\nи включите галочку на панели");
+  assert.strictEqual(wrap("Відкрийте налаштування шаблону і ввімкніть прапорець на панелі"), "Відкрийте налаштування шаблону\nі ввімкніть прапорець на панелі");
+  assert.doesNotMatch(wrap("Нажмите на кнопку в правом углу и подождите пару секунд"), /\s(в|и|на)\n/);
+  assert.doesNotMatch(wrap("Затем откройте вкладку Отчёт Продаж и выберите нужный период"), /Отчёт\nПродаж/);
+});
+
 test("the first chapter is named in the video's language when no line names it", () => {
   const t = { lines: [{ id: "a", startMs: 500, ms: 3000 }], cards: [] };
   const name = (video) => chapterMarks(t, video)[0].name;

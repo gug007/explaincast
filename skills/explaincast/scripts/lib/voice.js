@@ -5,13 +5,20 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { alignWords, heardTable } = require("./words");
+const { norm, alignWords, gapRuns, heardTable } = require("./words");
 const { userSettings } = require("./settings");
 const { wordMs } = require("./language");
 const { parseVoice, engineOfModel } = require("./narrators");
 const { findModel, isRetired, localDate } = require("./models");
 
 const SILENT_MS = 3000;
+
+// Where the last sentence of `text` starts among its words (norm()), or -1
+// for a text of one sentence.
+function lastSentenceAt(text) {
+  const sentences = text.trim().split(/(?<=[.!?…])\s+/);
+  return sentences.length > 1 ? norm(sentences.slice(0, -1).join(" ")).length : -1;
+}
 
 // Who spoke the clips already in `audioDir`, from their stamps.
 function spokenBy(audioDir) {
@@ -116,11 +123,21 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   // A voice can swallow a short closing sentence; a clip has to carry every
   // word (in particular the last ones). A word the transcript writes as
   // written rather than as "pronounce" has it said ("LPM" for "l p m") counts.
+  // So does a word heard as a few other words, a name the transcript spells
+  // its own way ("Loop" as "лоб"): speaking the line again would not change
+  // the spelling, only the bill, and the report's voice check notes it. So
+  // does a currency's name the transcript wrote as a sign ("$34"). But a last
+  // sentence heard only as other words was most likely swallowed, and Whisper
+  // made words up in its place ("Then close the window." as "Thank you.").
   function missingWords(line, words) {
-    const { all, times } = alignWords(spoken(line.text), words, table);
-    const missed = all.filter((_, i) => times[i] == null);
-    const tailLost = times.slice(-2).some((t) => t == null);
-    return missed.length > all.length * 0.15 || tailLost ? missed : [];
+    const text = spoken(line.text);
+    const aligned = alignWords(text, words, table);
+    const last = lastSentenceAt(text);
+    const ends = (r) => last > 0 && r.i <= last && r.end === aligned.all.length - 1;
+    const runs = gapRuns(aligned).filter((r) => r.kind === "skipped" || r.kind === "differs" || (r.kind === "spelling" && ends(r)));
+    const missed = runs.flatMap((r) => aligned.all.slice(r.i, r.end + 1));
+    const tailLost = runs.some((r) => r.end >= aligned.all.length - 2);
+    return missed.length > aligned.all.length * 0.15 || tailLost ? missed : [];
   }
   fs.mkdirSync(audioDir, { recursive: true });
   const head = tempo === 1 ? `${engine.model}/${voice}` : `${engine.model}/${voice}@${tempo}`;
@@ -137,11 +154,14 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
 
   // `cachedOnly` (a re-cut) never speaks: a line whose clip no longer
   // matches its text stops the run, since the new clip changes the timing.
-  async function tts(line, { fresh = false, cachedOnly = false } = {}) {
+  // `respeak` speaks even a line whose clip is for this very text, unless the
+  // voice would only say it the same way again.
+  async function tts(line, { cachedOnly = false } = {}) {
     const wav = path.join(audioDir, `${line.id}.wav`);
     const stamp = path.join(audioDir, `${line.id}.txt`);
     const key = `${head}\n${style}\n${spoken(line.text)}`;
-    if (!fresh && fs.existsSync(wav) && fs.existsSync(stamp)) {
+    const again = respeak && engine.respeaks && !cachedOnly;
+    if (!again && fs.existsSync(wav) && fs.existsSync(stamp)) {
       const had = fs.readFileSync(stamp, "utf8");
       if (had === key) return { wav, cached: true };
       if (keepsSpokenClip(had, key)) {
@@ -191,7 +211,7 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
   async function speak(line, cachedOnly) {
     const heard = [];
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const { wav, cached } = await tts(line, { fresh: attempt > 1, cachedOnly });
+      const { wav, cached } = await tts(line, { cachedOnly });
       const w = await words(line, wav, cachedOnly);
       const missed = missingWords(line, w);
       if (!missed.length) return { wav, words: w, cached };
@@ -203,10 +223,13 @@ function makeVoice({ audioDir, voice: setting, style: styled, respeak = false, t
         console.log(`audio ${line.id}: the transcript misses "${missed.join(" ")}"; the report's voice check shows what was heard`);
         return { wav, words: w, cached };
       }
+      // Without its stamp a rejected clip is spoken again, by the next try or
+      // the next run; the clip itself stays to be listened to.
+      fs.rmSync(path.join(audioDir, `${line.id}.txt`), { force: true });
       heard.push(w.map((x) => x.word).join(" "));
       console.log(`audio ${line.id}: clip missed "${missed.join(" ")}", speaking again (${attempt}/3)`);
     }
-    throw new Error(`audio ${line.id}: the voice keeps dropping words; rephrase the line.\n  text:  ${spoken(line.text)}\n${heard.map((h, i) => `  try ${i + 1}: ${h}`).join("\n")}`);
+    throw new Error(`audio ${line.id}: the voice keeps dropping words; rephrase the line.\n  text:  ${spoken(line.text)}\n${heard.map((h, i) => `  try ${i + 1}: ${h}`).join("\n")}\n  the last try is ${path.join(audioDir, `${line.id}.wav`)}; the next run speaks the line again`);
   }
 
   // A dry run uses the real length of a line that has been spoken as it stands.

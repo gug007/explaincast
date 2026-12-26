@@ -235,6 +235,85 @@ test("a word said as pronounce asks, and written as written, is no reason to spe
   assert.strictEqual(calls[1].prompt, "Claude, lpm");
 });
 
+test("--respeak speaks again a line whose text is unchanged, and a re-cut still never speaks", async (t) => {
+  const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it.", start: 0.2, end: 0.4 }];
+  const { audioDir, calls } = cloudVoice(t, heard);
+  const narration = [{ id: "a", text: "Save it." }];
+  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE, ...opts });
+  await voice().prepare(narration);
+  assert.strictEqual(calls.length, 2);
+  await voice().prepare(narration);
+  assert.strictEqual(calls.length, 2, "an unchanged line keeps its clip");
+  await voice({ respeak: true }).prepare(narration, { cachedOnly: true });
+  assert.strictEqual(calls.length, 2, "a re-cut never speaks");
+  await voice({ respeak: true }).prepare(narration);
+  assert.deepStrictEqual(calls.slice(2).map((c) => c.url.split("/").at(-1)), ["speech", "transcriptions"]);
+});
+
+test("a line the voice keeps getting wrong is spoken again on the next run, not kept", async (t) => {
+  const heard = [];
+  const { audioDir, calls } = cloudVoice(t, heard);
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  await assert.rejects(voice().prepare([{ id: "a", text: "Save it now." }]), /rephrase the line[\s\S]*the next run speaks the line again/);
+  assert.strictEqual(calls.length, 6, "three tries");
+  assert.ok(fs.existsSync(path.join(audioDir, "a.wav")), "the last try stays to be listened to");
+  heard.push({ word: "Save", start: 0, end: 0.2 }, { word: "it", start: 0.2, end: 0.3 }, { word: "now.", start: 0.3, end: 0.5 });
+  const [line] = await voice().prepare([{ id: "a", text: "Save it now." }]);
+  assert.strictEqual(calls[6].url.split("/").at(-1), "speech");
+  assert.strictEqual(line.words.length, 3);
+});
+
+test("a clip the word check rejected is not kept when the run stops before the next try", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, []);
+  const narration = [{ id: "a", text: "Save it now." }];
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  const reply = global.fetch;
+  global.fetch = async (...args) => (calls.length < 2 ? reply(...args) : new Response("no", { status: 400 }));
+  await assert.rejects(voice().prepare(narration), /400/);
+  global.fetch = reply;
+  await assert.rejects(voice().prepare(narration), /rephrase the line/);
+  assert.strictEqual(calls.length, 8, "one try, then three more");
+});
+
+test("a name the transcript spells its own way is no reason to pay for the line again", async (t) => {
+  const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const ru = cloudVoice(t, said("Откройте Gravana."));
+  await makeVoice({ audioDir: ru.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Откройте Grafana." }]);
+  assert.strictEqual(ru.calls.length, 2, "spoken once, not three times and then stopped");
+  const en = cloudVoice(t, said("Then turn on Старт он клик."));
+  await makeVoice({ audioDir: en.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Then turn on Start on click." }]);
+  assert.strictEqual(en.calls.length, 2);
+});
+
+test("a swallowed ending, or something else said, still has the line spoken again", async (t) => {
+  const swallowed = cloudVoice(t, ["Save", "it", "now."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  const voice = (audioDir) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  await assert.rejects(voice(swallowed.audioDir).prepare([{ id: "a", text: "Save it now. Then close the window." }]), /rephrase the line/);
+  assert.strictEqual(swallowed.calls.length, 6, "three tries");
+});
+
+test("a long run heard as other words has the line spoken again", async (t) => {
+  const differs = cloudVoice(t, ["Open", "the", "big", "red", "menu", "on", "the", "left", "today."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  await assert.rejects(makeVoice({ audioDir: differs.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Open the settings page and pick your plan today." }]), /rephrase the line/);
+  assert.strictEqual(differs.calls.length, 6);
+});
+
+test("a sum whose currency the transcript writes as a sign is no reason to pay for the line again", async (t) => {
+  const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const ru = cloudVoice(t, said("Цена $34 в месяц."));
+  await makeVoice({ audioDir: ru.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Цена 34 доллара в месяц." }]);
+  assert.strictEqual(ru.calls.length, 2, "spoken once");
+  const en = cloudVoice(t, said("It costs $100."));
+  await makeVoice({ audioDir: en.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "It costs 100 dollars." }]);
+  assert.strictEqual(en.calls.length, 2, "a currency at the end of the line doesn't count as a lost ending");
+});
+
+test("a last sentence heard only as other words was swallowed, so the line is spoken again", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, ["Save", "it", "now.", "Thank", "you."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  await assert.rejects(makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Save it now. Then close the window." }]), /rephrase the line/);
+  assert.strictEqual(calls.length, 6, "three tries");
+});
+
 test("the transcriber is told the video's language", async (t) => {
   const heard = [{ word: "Натисніть", start: 0, end: 0.4 }, { word: "Зберегти.", start: 0.4, end: 0.9 }];
   const { audioDir, calls } = cloudVoice(t, heard);
