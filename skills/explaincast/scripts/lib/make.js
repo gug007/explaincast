@@ -112,6 +112,7 @@ async function check(lines) {
   }
   const warnings = t.warnings || [];
   for (const w of warnings) console.log(`  warning (${w.kind}${w.line ? `, line ${w.line}` : ""}): ${w.message}`);
+  for (const n of t.notes || []) console.log(`  note (${n.kind}${n.line ? `, line ${n.line}` : ""}): ${n.message}`);
   const unvoiced = lines.filter((l) => !l.silent && !l.wav).length;
   const found = warnings.length ? `${warnings.length} warning(s) to fix` : "nothing to fix";
   console.log(`check: ${found}, in ${((Date.now() - started) / 1000).toFixed(1)} s for a ${(t.totalMs / 1000).toFixed(1)} s take${unvoiced ? `; ${unvoiced} line(s) not voiced yet use estimated lengths, so their cues are not checked` : ""}`);

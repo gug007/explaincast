@@ -322,20 +322,30 @@
     return true;
   };
 
-  // What hides `p`'s text where `hit` is on top of it: the outermost element
-  // there that is not around the text, if it paints over it (a background, an
-  // image). A drawing over text (SVG: a strike, a tick), a window's dimming
-  // scrim, and an element marked data-lint-ok don't hide it.
-  const painted = (n) => {
-    const cs = getComputedStyle(n);
-    return !/^(transparent|rgba\(.*,\s*0\))$/.test(cs.backgroundColor) || cs.backgroundImage !== "none" || /^(IMG|VIDEO|CANVAS)$/.test(n.tagName);
+  // What covers `p`'s text where `hit` is on top of it: the outermost element
+  // there that is not around the text, if it paints over it solidly (an opaque
+  // background, an image). A layer the text shows through doesn't cover it:
+  // a dialog's dimming backdrop, a half-transparent panel, a drawing over text
+  // (SVG: a strike, a tick), a window's scrim, or an element marked
+  // data-lint-ok.
+  const alphaOf = (color) => {
+    const m = /^rgba?\(([^)]*)\)$/.exec(color);
+    if (!m) return color === "transparent" ? 0 : 1;
+    const parts = m[1].split(/[\s,/]+/).filter(Boolean);
+    return parts.length > 3 ? parseFloat(parts[3]) : 1;
   };
+  function opaque(n, top) {
+    let opacity = 1;
+    for (let x = n; x; x = x === top ? null : x.parentElement) opacity *= +getComputedStyle(x).opacity;
+    if (opacity < 0.9) return false;
+    return /^(IMG|VIDEO|CANVAS)$/.test(n.tagName) || alphaOf(getComputedStyle(n).backgroundColor) >= 0.9;
+  }
   function coverOf(hit, p) {
     if (!hit || hit === p || p.contains(hit) || hit.contains(p)) return null;
     let top = hit;
     while (top.parentElement && !top.parentElement.contains(p)) top = top.parentElement;
     if (hit.closest("svg, .ui-scrim, [data-lint-ok]") || top.matches(".ui-scrim, [data-lint-ok]")) return null;
-    for (let n = hit; n; n = n === top ? null : n.parentElement) if (painted(n)) return top;
+    for (let n = hit; n; n = n === top ? null : n.parentElement) if (opaque(n, top)) return top;
     return null;
   }
   const nameOf = (n) => (n.id ? `#${n.id}` : n.classList.length ? `.${n.classList[0]}` : n.tagName.toLowerCase());
@@ -352,9 +362,11 @@
     return parts.join("\n");
   }
 
-  // What a reviewer would flag on screen right now, each issue once per take.
-  // The recorder calls it once at the end of every line, with the line's id and
-  // whether a card covers the page.
+  // What a reviewer would flag on screen right now, each issue once per take:
+  // a warning as a string, or { note } for what is worth a look in the report
+  // but stops nothing (text under another element). The recorder calls it once
+  // at the end of every line, with the line's id and whether a card covers the
+  // page.
   function lint({ line = null, covered = false } = {}) {
     const issues = failures.splice(0);
     const W = innerWidth, H = innerHeight;
@@ -390,7 +402,8 @@
     }
     for (const [cover, texts] of hidden) {
       const said = texts.slice(0, 2).map((x) => `"${x}"`).join(", ") + (texts.length > 2 ? ` and ${texts.length - 2} more` : "");
-      issues.push(`${said} ${texts.length > 1 ? "are" : "is"} hidden under ${nameOf(cover)}; raise the text (z-index) or move one of them`);
+      // A note, not a warning: a dialog or a window over text is often meant.
+      issues.push({ note: `${said} ${texts.length > 1 ? "are" : "is"} under ${nameOf(cover)} as the line ends; if ${texts.length > 1 ? "they" : "it"} should show, raise ${texts.length > 1 ? "them" : "it"} (z-index) or move one of them` });
     }
     const boxes = [...document.querySelectorAll(".screen")].filter(shown);
     for (const b of boxes) {
@@ -412,7 +425,8 @@
       if (bottom < H * 0.62 || right < W * 0.62) emptyLines++;
       if (emptyLines === 2) issues.push(`most of the stage stays empty (content ends at ${Math.round(right)}×${Math.round(bottom)} of ${W}×${H}); give the scene the whole stage under the headline`);
     }
-    return issues.filter((m) => !reported.has(m) && reported.add(m));
+    const keyOf = (m) => (typeof m === "string" ? m : `note:${m.note}`);
+    return issues.filter((m) => !reported.has(keyOf(m)) && reported.add(keyOf(m)));
   }
 
   // Registers the page's steps as window.go(name) and sets window.ready once laid out.
