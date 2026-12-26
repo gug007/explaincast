@@ -328,24 +328,17 @@
   // a dialog's dimming backdrop, a half-transparent panel, a drawing over text
   // (SVG: a strike, a tick), a window's scrim, or an element marked
   // data-lint-ok.
-  const alphaOf = (color) => {
-    const m = /^rgba?\(([^)]*)\)$/.exec(color);
-    if (!m) return color === "transparent" ? 0 : 1;
-    const parts = m[1].split(/[\s,/]+/).filter(Boolean);
-    return parts.length > 3 ? parseFloat(parts[3]) : 1;
-  };
-  function opaque(n, top) {
-    let opacity = 1;
-    for (let x = n; x; x = x === top ? null : x.parentElement) opacity *= +getComputedStyle(x).opacity;
-    if (opacity < 0.9) return false;
-    return /^(IMG|VIDEO|CANVAS)$/.test(n.tagName) || alphaOf(getComputedStyle(n).backgroundColor) >= 0.9;
-  }
+  const alphaOf = (color) => parseFloat(/^rgba\(.*,(.+)\)$/.exec(color)?.[1] ?? 1);
   function coverOf(hit, p) {
-    if (!hit || hit === p || p.contains(hit) || hit.contains(p)) return null;
-    let top = hit;
-    while (top.parentElement && !top.parentElement.contains(p)) top = top.parentElement;
-    if (hit.closest("svg, .ui-scrim, [data-lint-ok]") || top.matches(".ui-scrim, [data-lint-ok]")) return null;
-    for (let n = hit; n; n = n === top ? null : n.parentElement) if (opaque(n, top)) return top;
+    if (!hit || p.contains(hit) || hit.contains(p) || hit.closest("svg, .ui-scrim, [data-lint-ok]")) return null;
+    const layers = [hit];
+    while (!layers[0].parentElement.contains(p)) layers.unshift(layers[0].parentElement);
+    let opacity = 1;
+    for (const n of layers) {
+      const cs = getComputedStyle(n);
+      opacity *= +cs.opacity;
+      if (opacity >= 0.9 && (/^(IMG|VIDEO|CANVAS)$/.test(n.tagName) || alphaOf(cs.backgroundColor) >= 0.9)) return layers[0];
+    }
     return null;
   }
   const nameOf = (n) => (n.id ? `#${n.id}` : n.classList.length ? `.${n.classList[0]}` : n.tagName.toLowerCase());
@@ -382,28 +375,29 @@
       const text = t.textContent.trim();
       const p = t.parentElement;
       if (!text || !p || p.closest("svg, script, style, [data-lint-ok]") || !shown(p)) continue;
-      const size = parseFloat(getComputedStyle(p).fontSize);
+      const cs = getComputedStyle(p);
+      const size = parseFloat(cs.fontSize);
       if (size < 15) issues.push(`"${text.slice(0, 40)}" is ${size}px; stage text needs 15px or more to stay readable`);
       const r = p.getBoundingClientRect();
       if (r.right > W + 1 || r.bottom > H + 1 || r.left < -1 || r.top < -1) issues.push(`"${text.slice(0, 40)}" runs off the stage`);
       if (p.closest(".scene") && !p.closest(".screen") && header.some((h) => overlap(r, h, 0))) issues.push(`"${text.slice(0, 40)}" runs into the headline; start a scene's content below ${Math.ceil(Math.max(...header.map((h) => h.bottom)))} points`);
-      if (getComputedStyle(p).pointerEvents !== "none") {
-        range.selectNodeContents(t);
+      range.selectNodeContents(t);
+      if (cs.pointerEvents !== "none") {
         const tr = range.getClientRects()[0];
         const cover = tr && coverOf(document.elementFromPoint(tr.left + tr.width / 2, tr.top + tr.height / 2), p);
         if (cover) hidden.set(cover, [...(hidden.get(cover) || []), text.slice(0, 40)]);
       }
       const box = p.closest(".screen") && !p.closest(".newtag") && p.closest(UI_BOX);
       if (box) {
-        range.selectNodeContents(t);
         const tr = range.getBoundingClientRect(), br = box.getBoundingClientRect();
         if (tr.right > br.right + 1 || tr.bottom > br.bottom + 1 || tr.left < br.left - 1) issues.push(`"${text.slice(0, 40)}" runs out of its ${box.classList[0]} in #${p.closest(".screen").id}; shorten it or give the box room`);
       }
     }
     for (const [cover, texts] of hidden) {
       const said = texts.slice(0, 2).map((x) => `"${x}"`).join(", ") + (texts.length > 2 ? ` and ${texts.length - 2} more` : "");
+      const [are, they, them] = texts.length > 1 ? ["are", "they", "them"] : ["is", "it", "it"];
       // A note, not a warning: a dialog or a window over text is often meant.
-      issues.push({ note: `${said} ${texts.length > 1 ? "are" : "is"} under ${nameOf(cover)} as the line ends; if ${texts.length > 1 ? "they" : "it"} should show, raise ${texts.length > 1 ? "them" : "it"} (z-index) or move one of them` });
+      issues.push({ note: `${said} ${are} under ${nameOf(cover)} as the line ends; if ${they} should show, raise ${them} (z-index) or move one of them` });
     }
     const boxes = [...document.querySelectorAll(".screen")].filter(shown);
     for (const b of boxes) {
@@ -425,7 +419,7 @@
       if (bottom < H * 0.62 || right < W * 0.62) emptyLines++;
       if (emptyLines === 2) issues.push(`most of the stage stays empty (content ends at ${Math.round(right)}×${Math.round(bottom)} of ${W}×${H}); give the scene the whole stage under the headline`);
     }
-    const keyOf = (m) => (typeof m === "string" ? m : `note:${m.note}`);
+    const keyOf = (m) => m.note ?? m;
     return issues.filter((m) => !reported.has(keyOf(m)) && reported.add(keyOf(m)));
   }
 

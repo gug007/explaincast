@@ -90,7 +90,7 @@ class WebStage extends Stage {
       this.cardsSeen = this.cards.length;
       for (const issue of await this.page.evaluate((o) => window.stage?.lint?.(o) || [], state)) {
         if (typeof issue === "string") this.warn("page", issue);
-        else if (issue?.note) this.note("page", issue.note);
+        else this.note("page", issue.note);
       }
     }
     await this.checkPointer();

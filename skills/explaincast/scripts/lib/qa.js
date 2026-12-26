@@ -231,12 +231,11 @@ function sheet(mp4, list, file) {
 
 // What the take itself saw: a warning is a WARN, a note (a dialog over text,
 // say) a NOTE, which is worth a look but no reason to take again.
-function takeChecks(timeline) {
-  const where = (x) => `${x.message}${x.line ? ` (line "${x.line}")` : ""}`;
+function takeChecks({ warnings = [], notes = [] }) {
+  const as = (level) => (x) => ({ level, check: x.kind, message: `${x.message}${x.line ? ` (line "${x.line}")` : ""}` });
   return [
-    ...(timeline.warnings || []).map((w) => ({ level: "WARN", check: w.kind, message: where(w) })),
-    ...(timeline.warnings?.length ? [] : [{ level: "OK", check: "timing", message: "every cue landed and no click was retried" }]),
-    ...(timeline.notes || []).map((n) => ({ level: "NOTE", check: n.kind, message: where(n) })),
+    ...(warnings.length ? warnings.map(as("WARN")) : [{ level: "OK", check: "timing", message: "every cue landed and no click was retried" }]),
+    ...notes.map(as("NOTE")),
   ];
 }
 

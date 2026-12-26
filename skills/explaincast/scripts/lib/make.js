@@ -94,6 +94,10 @@ function useCurrentTake(key) {
   return true;
 }
 
+function printFound(level, list = []) {
+  for (const x of list) console.log(`  ${level} (${x.kind}${x.line ? `, line ${x.line}` : ""}): ${x.message}`);
+}
+
 // --check: the beats without recording or the narration's waits (record.js
 // `check`). Exits 0 when it found nothing, 1 when a beat failed, 3 on warnings.
 async function check(lines) {
@@ -111,8 +115,8 @@ async function check(lines) {
     return 1;
   }
   const warnings = t.warnings || [];
-  for (const w of warnings) console.log(`  warning (${w.kind}${w.line ? `, line ${w.line}` : ""}): ${w.message}`);
-  for (const n of t.notes || []) console.log(`  note (${n.kind}${n.line ? `, line ${n.line}` : ""}): ${n.message}`);
+  printFound("warning", warnings);
+  printFound("note", t.notes);
   const unvoiced = lines.filter((l) => !l.silent && !l.wav).length;
   const found = warnings.length ? `${warnings.length} warning(s) to fix` : "nothing to fix";
   console.log(`check: ${found}, in ${((Date.now() - started) / 1000).toFixed(1)} s for a ${(t.totalMs / 1000).toFixed(1)} s take${unvoiced ? `; ${unvoiced} line(s) not voiced yet use estimated lengths, so their cues are not checked` : ""}`);
@@ -168,7 +172,7 @@ async function record(lines) {
   if (keep) timeline.reuse = true;
   fs.writeFileSync(take.timeline, JSON.stringify(timeline, null, 2));
   console.log(`recorded ${(timeline.totalMs / 1000).toFixed(1)}s (${voice.narrator.voice})`);
-  for (const w of timeline.warnings || []) console.log(`  warning (${w.kind}${w.line ? `, line ${w.line}` : ""}): ${w.message}`);
+  printFound("warning", timeline.warnings);
   if (dry) {
     finishDryTake(take, { keep });
     if (keep) console.log(`dry run kept: the next take renders this recording instead of recording again, while it has ${SAME}`);
