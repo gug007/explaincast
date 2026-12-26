@@ -229,6 +229,16 @@ function sheet(mp4, list, file) {
   return list.map((m, i) => ({ tile: i + 1, at: mmss(m.ms), what: m.what }));
 }
 
+// What the take itself saw: a warning is a WARN, a note (a dialog over text,
+// say) a NOTE, which is worth a look but no reason to take again.
+function takeChecks({ warnings = [], notes = [] }) {
+  const as = (level) => (x) => ({ level, check: x.kind, message: `${x.message}${x.line ? ` (line "${x.line}")` : ""}` });
+  return [
+    ...(warnings.length ? warnings.map(as("WARN")) : [{ level: "OK", check: "timing", message: "every cue landed and no click was retried" }]),
+    ...notes.map(as("NOTE")),
+  ];
+}
+
 // `raw` is the take's capture; on an edited cut its clock is the take's, not
 // the cut's. `privacy` is how a name on screen counts for this audience.
 // `thumbnail` (optional) says which picture became thumbnail.jpg and why, for
@@ -242,10 +252,7 @@ function runQa({ dir, mp4, raw, timeline, video, privacy = "FAIL", lines = [], z
   } catch (e) {
     checks.push({ level: "FAIL", check: "screen", message: `the screen could not be read, so nothing was checked for names or errors: ${e.message}` });
   }
-  for (const w of timeline.warnings || []) {
-    checks.push({ level: "WARN", check: w.kind, message: `${w.message}${w.line ? ` (line "${w.line}")` : ""}` });
-  }
-  if (!timeline.warnings?.length) checks.push({ level: "OK", check: "timing", message: "every cue landed and no click was retried" });
+  checks.push(...takeChecks(timeline));
   checks.push(...voiceCheck(lines, video.pronounce));
   checks.push(...deadAir(timeline));
   checks.push(...loudnessCheck(mp4));
@@ -270,4 +277,4 @@ function runQa({ dir, mp4, raw, timeline, video, privacy = "FAIL", lines = [], z
   return report;
 }
 
-module.exports = { runQa, identity, readText, screenHits, voiceCheck };
+module.exports = { runQa, takeChecks, identity, readText, screenHits, voiceCheck };

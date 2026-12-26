@@ -81,13 +81,17 @@ class WebStage extends Stage {
   }
 
   // An idea page built on the kit reports what it would flag on screen
-  // (idea/stage.js lint); every page gets the pointer check. A line that showed
-  // a card had the page covered, so the page need not have changed during it.
+  // (idea/stage.js lint), a warning or a note; every page gets the pointer
+  // check. A line that showed a card had the page covered, so the page need
+  // not have changed during it.
   async endLine() {
     if (this.pageChecks) {
       const state = { line: this.line?.id || null, covered: this.covered || this.cards.length !== this.cardsSeen };
       this.cardsSeen = this.cards.length;
-      for (const issue of await this.page.evaluate((o) => window.stage?.lint?.(o) || [], state)) this.warn("page", issue);
+      for (const issue of await this.page.evaluate((o) => window.stage?.lint?.(o) || [], state)) {
+        if (typeof issue === "string") this.warn("page", issue);
+        else this.note("page", issue.note);
+      }
     }
     await this.checkPointer();
   }
@@ -324,4 +328,4 @@ async function openWeb({ video, dir, frame, log }) {
   };
 }
 
-module.exports = { openWeb };
+module.exports = { openWeb, WebStage };

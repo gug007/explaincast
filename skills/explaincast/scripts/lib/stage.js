@@ -39,6 +39,7 @@ class Stage extends Timing {
     this.presses = [];
     this.moves = [];
     this.warnings = [];
+    this.notes = [];
     this.covered = false;
   }
 
@@ -53,8 +54,18 @@ class Stage extends Timing {
   // Something the take got through but a reviewer should know about; saved
   // with the timeline and listed in the checks.
   warn(kind, message) {
-    this.warnings.push({ kind, line: this.line?.id || null, atMs: this.t0 ? this.now() - this.t0 : 0, message });
-    this.log(`warning: ${message}`);
+    this.report("warning", this.warnings, kind, message);
+  }
+
+  // Something worth a look that may well be meant, such as a dialog over
+  // text: listed in the report as a NOTE, and no reason to stop or take again.
+  note(kind, message) {
+    this.report("note", this.notes, kind, message);
+  }
+
+  report(level, list, kind, message) {
+    list.push({ kind, line: this.line?.id || null, atMs: this.t0 ? this.now() - this.t0 : 0, message });
+    this.log(`${level}: ${message}`);
   }
 
   async install() {}

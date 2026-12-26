@@ -25,3 +25,13 @@ test("the voice check reads what the voice was asked to say", () => {
   const [c] = voiceCheck([{ id: "a", text: "Restart nginx now.", words: heard("Restart engine x now.") }], { nginx: "engine x" });
   assert.strictEqual(c.level, "OK");
 });
+
+test("a take's notes are NOTEs in the report, and only its warnings are WARNs", () => {
+  const { takeChecks } = require("../skills/explaincast/scripts/lib/qa");
+  const note = { kind: "page", line: "open", message: '"Total" is under #dialog as the line ends' };
+  assert.deepStrictEqual(takeChecks({ notes: [note] }).map((c) => c.level), ["OK", "NOTE"]);
+  assert.match(takeChecks({ notes: [note] })[1].message, /under #dialog .*\(line "open"\)$/);
+  const warning = { kind: "click", line: "save", message: "click on Save did not take" };
+  assert.deepStrictEqual(takeChecks({ warnings: [warning], notes: [note] }).map((c) => c.level), ["WARN", "NOTE"]);
+  assert.deepStrictEqual(takeChecks({}).map((c) => c.level), ["OK"]);
+});
