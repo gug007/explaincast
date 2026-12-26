@@ -240,3 +240,10 @@ test("digits with a scale word after them are one number", () => {
   assert.deepStrictEqual(untimed("We had 3,000 users.", heard("We had 3 thousand users")), []);
 });
 
+test("a currency the transcript writes as a sign is no gap in the report, but a skipped word still is", () => {
+  const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  assert.deepStrictEqual(transcriptGaps("Цена 34 доллара в месяц.", said("Цена $34 в месяц.")), []);
+  assert.deepStrictEqual(transcriptGaps("It costs 100 dollars.", said("It costs $100.")), []);
+  assert.deepStrictEqual(transcriptGaps("It costs 100 dollars now.", said("It costs 100 now.")), [], "a sum heard in digits without its sign may lose the name too");
+  assert.deepStrictEqual(transcriptGaps("Buy 3 red apples.", said("Buy 3 apples.")).map((g) => g.kind), ["skipped"]);
+});

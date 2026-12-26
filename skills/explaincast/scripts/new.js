@@ -82,8 +82,16 @@ function withUserWords(defaults) {
   return out;
 }
 
+// Russian and Ukrainian letters as Latin ones, so a Cyrillic title names its
+// folder too instead of every one being "video". Ukrainian, told by і, ї, є
+// or ґ, follows its national system (г is h, и is y).
+const RU_LATIN = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "yo", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "shch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya" };
+const UK_LATIN = { ...RU_LATIN, г: "h", ґ: "g", є: "ye", и: "y", і: "i", ї: "yi" };
+
 function slugOf(title) {
-  const slug = title.toLowerCase().replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-") || "video";
+  const low = title.toLowerCase();
+  const latin = /[іїєґ]/.test(low) ? UK_LATIN : RU_LATIN;
+  const slug = [...low].map((c) => latin[c] ?? c).join("").replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-") || "video";
   return slug.length <= MAX_SLUG ? slug : slug.slice(0, Math.max(slug.lastIndexOf("-", MAX_SLUG), 1));
 }
 
@@ -104,7 +112,7 @@ if (!AUDIENCES[audience]) fail(`--for is ${Object.keys(AUDIENCES).join(", ")}`);
 
 const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 const dir = path.join(ROOT, o.slug || slugOf(title));
-if (fs.existsSync(dir) && !o.force) fail(`${dir} exists; pass --force to rewrite its video.json and beats.js`);
+if (fs.existsSync(dir) && !o.force) fail(`${dir} exists; for a new video pass --slug <another name>, or --force to rewrite this one's video.json and beats.js`);
 
 const { cards } = AUDIENCES[audience];
 const brand = o.brand || defaults.brand;
