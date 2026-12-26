@@ -274,3 +274,42 @@ test("a clip the word check rejected is not kept when the run stops before the n
   await assert.rejects(voice().prepare(narration), /rephrase the line/);
   assert.strictEqual(calls.length, 8, "one try, then three more");
 });
+
+test("a name the transcript spells its own way is no reason to pay for the line again", async (t) => {
+  const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const ru = cloudVoice(t, said("Откройте Gravana."));
+  await makeVoice({ audioDir: ru.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Откройте Grafana." }]);
+  assert.strictEqual(ru.calls.length, 2, "spoken once, not three times and then stopped");
+  const en = cloudVoice(t, said("Then turn on Старт он клик."));
+  await makeVoice({ audioDir: en.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Then turn on Start on click." }]);
+  assert.strictEqual(en.calls.length, 2);
+});
+
+test("a swallowed ending, or something else said, still has the line spoken again", async (t) => {
+  const swallowed = cloudVoice(t, ["Save", "it", "now."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  const voice = (audioDir) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  await assert.rejects(voice(swallowed.audioDir).prepare([{ id: "a", text: "Save it now. Then close the window." }]), /rephrase the line/);
+  assert.strictEqual(swallowed.calls.length, 6, "three tries");
+});
+
+test("a long run heard as other words has the line spoken again", async (t) => {
+  const differs = cloudVoice(t, ["Open", "the", "big", "red", "menu", "on", "the", "left", "today."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  await assert.rejects(makeVoice({ audioDir: differs.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Open the settings page and pick your plan today." }]), /rephrase the line/);
+  assert.strictEqual(differs.calls.length, 6);
+});
+
+test("a sum whose currency the transcript writes as a sign is no reason to pay for the line again", async (t) => {
+  const said = (text) => text.split(" ").map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const ru = cloudVoice(t, said("Цена $34 в месяц."));
+  await makeVoice({ audioDir: ru.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Цена 34 доллара в месяц." }]);
+  assert.strictEqual(ru.calls.length, 2, "spoken once");
+  const en = cloudVoice(t, said("It costs $100."));
+  await makeVoice({ audioDir: en.audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "It costs 100 dollars." }]);
+  assert.strictEqual(en.calls.length, 2, "a currency at the end of the line doesn't count as a lost ending");
+});
+
+test("a last sentence heard only as other words was swallowed, so the line is spoken again", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, ["Save", "it", "now.", "Thank", "you."].map((word, i) => ({ word, start: i * 0.3, end: i * 0.3 + 0.25 })));
+  await assert.rejects(makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE }).prepare([{ id: "a", text: "Save it now. Then close the window." }]), /rephrase the line/);
+  assert.strictEqual(calls.length, 6, "three tries");
+});

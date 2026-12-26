@@ -51,7 +51,16 @@
     return prefix + value.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places }) + suffix;
   }
 
-  if (typeof module === "object" && module.exports) module.exports = { ICONS, countText };
+  // One line's end, for the empty-stage warning: `count` mostly empty lines so
+  // far, and where the content ends. Warns on the second mostly empty line
+  // only, never on a full line after it.
+  function emptyStage(count, { right, bottom }, W, H) {
+    const empty = bottom < H * 0.62 || right < W * 0.62;
+    if (empty) count++;
+    return { count, warn: empty && count === 2 };
+  }
+
+  if (typeof module === "object" && module.exports) module.exports = { ICONS, countText, emptyStage };
   if (typeof document === "undefined") return;
 
   const UI_BOX = ".ui-field, .ui-btn, .ui-item, .ui-tag, .ui-switch, .ui-card, .ui-bar, .ui-side, .ui-main, .sv";
@@ -380,8 +389,9 @@
     const content = [...rects.map((x) => x.r), ...drawn.map((n) => n.getBoundingClientRect())];
     if (content.length) {
       const bottom = Math.max(...content.map((r) => r.bottom)), right = Math.max(...content.map((r) => r.right));
-      if (bottom < H * 0.62 || right < W * 0.62) emptyLines++;
-      if (emptyLines === 2) issues.push(`most of the stage stays empty (content ends at ${Math.round(right)}×${Math.round(bottom)} of ${W}×${H}); give the scene the whole stage under the headline`);
+      const seen = emptyStage(emptyLines, { right, bottom }, W, H);
+      emptyLines = seen.count;
+      if (seen.warn) issues.push(`most of the stage stays empty (content ends at ${Math.round(right)}×${Math.round(bottom)} of ${W}×${H}); give the scene the whole stage under the headline`);
     }
     return issues.filter((m) => !reported.has(m) && reported.add(m));
   }
