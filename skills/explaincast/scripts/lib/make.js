@@ -57,7 +57,7 @@ const audioDir = path.join(DIR, "audio");
 const wantsMusic = video.music ?? audience.music;
 const music = wantsMusic === false ? null : typeof wantsMusic === "string" ? path.resolve(DIR, wantsMusic) : DEFAULT_BED;
 const language = languageOf(video);
-const voice = makeVoice({ audioDir, voice: video.voice, style: video.style || DEFAULT_STYLE, respeak: !!o.respeak, pronounce: video.pronounce, heard: video.heard, language, languageSet: isLanguage(video.language) });
+const voice = makeVoice({ audioDir, voice: video.voice, style: video.style || DEFAULT_STYLE, respeak: !!o.respeak, pronounce: video.pronounce, heard: video.heard, hide: video.hide, language, languageSet: isLanguage(video.language) });
 const PROVIDER = { openai: "OpenAI's", google: "Google's" };
 const NARRATOR = `${voice.narrator.voice}, ${voice.narrator.engine === "local" ? "the local voice" : `${PROVIDER[voice.narrator.engine]} ${voice.narrator.model}`}`;
 // Printed with every result, for the reply to pass on.

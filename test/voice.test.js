@@ -5,7 +5,7 @@ const os = require("os");
 const path = require("path");
 const { makeVoice, narratorOf, namesIn, speaker, mapLimit } = require("../skills/explaincast/scripts/lib/voice");
 const { userSettings } = require("../skills/explaincast/scripts/lib/settings");
-const { post } = require("../skills/explaincast/scripts/lib/openai");
+const { post, transcribe } = require("../skills/explaincast/scripts/lib/openai");
 const { wav } = require("../skills/explaincast/scripts/lib/local");
 
 // A day before OpenAI's speech endpoint stops working.
@@ -277,6 +277,56 @@ test("a line the voice keeps getting wrong is spoken again on the next run, not 
   const [line] = await voice().prepare([{ id: "a", text: "Save it now." }]);
   assert.strictEqual(calls[6].url.split("/").at(-1), "speech");
   assert.strictEqual(line.words.length, 3);
+});
+
+test("a hide term in a line or in the style stops the cloud voice before anything is sent", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, []);
+  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE, hide: ["Иванов", "Acme Cloud"], ...opts });
+  await assert.rejects(voice().prepare([{ id: "a", text: "Позвоните Иванову завтра." }]), /nothing was sent to OpenAI[\s\S]*line "a": "Иванов"/);
+  await assert.rejects(voice({ style: "Sound like Acme Cloud's own presenter." }).prepare([{ id: "a", text: "Open it." }]), /the voice's style: "Acme Cloud"/);
+  await assert.rejects(voice({ pronounce: { ACME: "acme cloud" } }).prepare([{ id: "a", text: "Open ACME now." }]), /line "a": "Acme Cloud"/);
+  assert.strictEqual(calls.length, 0);
+  await voice().prepare([{ id: "a", text: "Позвоните Иванову завтра." }], { dry: true });
+});
+
+test("a hide term stops a clip spoken before from going out to have its words timed", async (t) => {
+  const { audioDir, calls } = cloudVoice(t, [{ word: "Acme.", start: 0, end: 0.3 }]);
+  const narration = [{ id: "a", text: "Acme." }];
+  const voice = (opts) => makeVoice({ audioDir, voice: "openai", style: "Sound like Acme.", env: {}, today: BEFORE, ...opts });
+  await voice().prepare(narration);
+  assert.strictEqual(calls.length, 2);
+  const stopped = /nothing was sent to OpenAI[\s\S]*line "a": "Acme"/;
+  const newLanguage = { hide: ["Acme"], language: "en", languageSet: true };
+  await assert.rejects(voice(newLanguage).prepare(narration), stopped, "a transcript made without the language is made again");
+  await voice(newLanguage).prepare(narration, { cachedOnly: true });
+  await voice({ hide: ["Acme"] }).prepare(narration);
+  fs.rmSync(path.join(audioDir, "a.words.json"));
+  await assert.rejects(voice({ hide: ["Acme"] }).prepare(narration), stopped);
+  await assert.rejects(voice({ hide: ["Acme"] }).prepare(narration, { cachedOnly: true }), stopped, "a re-cut");
+  assert.strictEqual(calls.length, 2, "nothing went out again");
+  await voice({ hide: ["Other"] }).prepare(narration);
+  assert.strictEqual(calls.length, 3);
+  assert.ok(console.log.mock.calls.some((c) => c.arguments[0] === "OpenAI: 1 clip(s) spoken before go there to have their words timed"));
+});
+
+test("a clip goes to the transcriber without its line's id, which may be a name", async (t) => {
+  const { audioDir } = cloudVoice(t, []);
+  let file;
+  global.fetch = async (_, { body }) => ((file = body.get("file")), new Response('{"words":[]}'));
+  fs.writeFileSync(path.join(audioDir, "acme.wav"), "clip");
+  await transcribe(path.join(audioDir, "acme.wav"), { label: "words acme" });
+  assert.strictEqual(file.name, "line.wav");
+});
+
+test("the cloud voice says how many lines go to OpenAI", async (t) => {
+  const heard = [{ word: "Save", start: 0, end: 0.2 }, { word: "it.", start: 0.2, end: 0.4 }];
+  const { audioDir } = cloudVoice(t, heard);
+  const voice = () => makeVoice({ audioDir, voice: "openai", style: "plain", env: {}, today: BEFORE });
+  await voice().prepare([{ id: "a", text: "Save it." }]);
+  const said = () => console.log.mock.calls.map((c) => String(c.arguments[0])).filter((l) => l.startsWith("OpenAI:"));
+  assert.deepStrictEqual(said(), ["OpenAI: 1 line(s) go there, each with the voice's style"]);
+  await voice().prepare([{ id: "a", text: "Save it." }, { id: "b", text: "Save it." }]);
+  assert.match(said().at(-1), /^OpenAI: 1 line\(s\) go there.*; 1 spoken before stay as they are$/);
 });
 
 test("a clip the word check rejected is not kept when the run stops before the next try", async (t) => {

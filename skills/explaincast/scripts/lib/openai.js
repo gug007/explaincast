@@ -2,7 +2,6 @@
 // tts-1), and Whisper's word onsets for any cloud voice's clip. Needs the
 // user's own API key.
 const fs = require("fs");
-const path = require("path");
 const { findModel } = require("./models");
 const { keySteps, hasKey, apiKey } = require("./keys");
 const { post } = require("./http");
@@ -43,7 +42,8 @@ async function transcribe(wav, { label, names, language }) {
   form.append("timestamp_granularities[]", "word");
   if (names) form.append("prompt", names);
   if (language) form.append("language", language);
-  form.append("file", new Blob([fs.readFileSync(wav)], { type: "audio/wav" }), path.basename(wav));
+  // Not the clip's own name: that is the line's id, which may be a name to hide.
+  form.append("file", new Blob([fs.readFileSync(wav)], { type: "audio/wav" }), "line.wav");
   const res = await post("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey("openai")}` },

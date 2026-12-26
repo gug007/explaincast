@@ -450,11 +450,64 @@ function onsets(text, words, lineMs) {
 }
 
 // Where the words of `want` first occur, in order, inside `all`; -1 if not.
-function findPhrase(all, want, from = 0) {
+// `fits` says whether a word of `all` does for one of `want`.
+function findPhrase(all, want, from = 0, fits = (w, x) => w === x) {
   for (let i = from; i + want.length <= all.length; i++) {
-    if (want.every((w, k) => all[i + k] === w)) return i;
+    if (want.every((x, k) => fits(all[i + k], x))) return i;
   }
   return -1;
+}
+
+// The terms video.json "hide" lists.
+const hideTerms = (hide) => (Array.isArray(hide) ? hide.filter((t) => typeof t === "string" && t.trim()) : []);
+
+// How a Russian or Ukrainian word changes in its cases, by how it ends: the
+// part of it that stays, then the endings that part takes. Only these endings
+// count, so "Настя" is in "Настю" and not in "настройки". The words are norm()'s,
+// where й is и, ё is е and ї is і. A word that changes in another way ("Лев",
+// "Льва") is not found.
+const endings = (list) => `(?:${norm(list).join("|")})`;
+const HARD = "а у ом ем е ы и і о ой ей ою ею ої ам ами ах ові еві";
+const SOFT = "я ю ем єм е є и і ї ей ій ею єю ью ям ями ях еві єві";
+const ADJECTIVE = "ый ий ой ій ого его ому ему ым им ом ем а я ая яя у ю ую юю е є ое ее и і ї ые ие ої ою ею ых их ыми ими";
+const CASES = [
+  [/^(.+(?:[оеє]в|[иіы]н))а?$/u, "$1", endings(`${HARD} ым им ых их ыми ими`)], // Иванов and Иванова: Ивановым, Ивановых
+  [/^(.{3,})(?:[ыиоі]и|ая|яя|ое|ее)$/u, "$1", endings(ADJECTIVE)], // Достоевский: Достоевского
+  [/^(.{2,})[аоуыіэ]$/u, "$1", endings(HARD)], // Лена: Лену
+  [/^(.{2,})[яьиеєю]$/u, "$1", endings(SOFT)], // Мария, Игорь, Сергей: Марию, Игоря, Сергея
+  [/^(.+[^аоуыіэяьиеєю])$/u, "$1", endings(`${HARD} ${SOFT}`)], // Иван, Ігор: Ивану, Ігоря
+  [/^(.+[^аоуыіэяьиеєю])$/u, "$1(?:[оеє]в)?сь?к", endings(ADJECTIVE)], // Сбербанк: сбербанковский
+  [/^(.{2,})[ео]([^аоуыіэяьиеєю])ь?$/u, "$1$2", endings(`${HARD} ${SOFT}`)], // Павел: Павла
+  [/^(.+)і([^аоуыіэяьиеєю])$/u, "$1[оеє]$2", endings(HARD)], // Федір, Київ: Федора, Києва
+  [/^(.+)га$/u, "$1зі", ""], // Ольга: Ользі
+  [/^(.+)ка$/u, "$1ці", ""], // Наталка: Наталці
+];
+const CYRILLIC_WORD = /^\p{Script=Cyrillic}+$/u;
+
+// The forms of a term's word: its cases, or an English word's "s" ("Acme's").
+function formsOf(word) {
+  const other = CYRILLIC_WORD.test(word)
+    ? CASES.filter(([ends]) => ends.test(word)).map(([ends, stays, takes]) => word.replace(ends, stays) + takes)
+    : [`${word}e?s`];
+  return new RegExp(`^(?:${[word, ...other].join("|")})$`, "u");
+}
+
+// `text` with the words that an address, a name in code or two alphabets run
+// together set apart: "bob@acme.com", "AcmeCloud", "acme_2" and "Acmeом".
+const apart = (text) =>
+  text
+    .replace(/['’‘ʼʻ`´]/g, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .replace(/\p{Ll}(?=\p{Lu})|\p{Lu}(?=\p{Lu}\p{Ll})|\p{L}(?=\p{N})|\p{Script=Latin}(?=\p{Script=Cyrillic})/gu, "$& ");
+
+// Whether `text` names `term` (video.json "hide"), however either is written:
+// the term's words in a row, each in any of its forms, whether they stand
+// apart ("Acme Cloud") or run together ("AcmeCloud", "acmecloud.com").
+function mentions(text, term) {
+  const words = norm(term);
+  if (!words.length) return false;
+  const wanted = [words, norm(apart(term)), [words.join("")]].map((want) => want.map(formsOf));
+  return [norm(text), norm(apart(text))].some((all) => wanted.some((want) => findPhrase(all, want, 0, (w, form) => form.test(w)) >= 0));
 }
 
 // The narration clock a stage keeps: which line is playing, when it started,
@@ -591,4 +644,4 @@ class Timing {
   }
 }
 
-module.exports = { sleep, norm, alignWords, gapRuns, transcriptGaps, onsets, findPhrase, setHeard, heardTable, Timing };
+module.exports = { sleep, norm, alignWords, gapRuns, transcriptGaps, onsets, findPhrase, hideTerms, mentions, setHeard, heardTable, Timing };

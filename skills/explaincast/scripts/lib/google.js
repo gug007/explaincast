@@ -85,6 +85,9 @@ const shared = (model) => ({
   styled: model.styled,
   transcribe,
   cannotSay: (text) => cannotSay(text),
+  // Who a clip goes to for its words' times (an account in keys.js), or null
+  // when this Mac times them.
+  timedBy: () => (timer() === "openai" ? "openai" : null),
   release: () => local.release(),
 });
 

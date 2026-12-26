@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { norm, alignWords, transcriptGaps, onsets, findPhrase, setHeard, heardTable, Timing } = require("../skills/explaincast/scripts/lib/words");
+const { norm, alignWords, transcriptGaps, onsets, findPhrase, mentions, setHeard, heardTable, Timing } = require("../skills/explaincast/scripts/lib/words");
 
 const heard = (text, step = 300) => text.split(" ").map((word, i) => ({ word, start: (i * step) / 1000, end: (i * step + 250) / 1000 }));
 
@@ -166,6 +166,48 @@ test("a heard entry written for how a word is said stands for the word as writte
   assert.ok(timed(alignWords("Open lpm now", heard("Open lpn now"), table)));
   const both = heardTable({ daniel: "daniil" }, { Daniil: "Daniel" });
   assert.deepStrictEqual([...both.as.get("daniel")], ["daniil"], "one word heard for one written, once");
+});
+
+test("a hide term is found in its other forms, and not inside other words", () => {
+  assert.ok(mentions("Позвоните Иванову завтра.", "Иванов"));
+  assert.ok(mentions("Колеса крутятся.", "Колесо"));
+  assert.ok(mentions("Спросите Марию.", "Мария"));
+  assert.ok(mentions("Зʼявиться у Колесі.", "колесо"));
+  assert.ok(mentions("Open Acme's plan, then two Acmes.", "Acme"));
+  assert.ok(mentions("Open ACME Cloud now.", "acme cloud"));
+  assert.ok(!mentions("Run the problem fix.", "Rob"));
+  assert.ok(!mentions("About starting a project.", "Start"));
+  assert.ok(!mentions("Ленты нет.", "Лена"), "a short Cyrillic name is matched whole");
+  assert.ok(!mentions("Open it.", ""));
+});
+
+test("a hide term is found in an address, in a name in code and where words run together", () => {
+  for (const text of ["Open acme.com now.", "Write to bob@acme.com.", "See https://app.acme.io/users", "Open the AcmeCloud page.", "Open acme_staging or ACME2.", "Это в Acmeе и у Acme’а."]) assert.ok(mentions(text, "Acme"), text);
+  for (const text of ["Go to acmecloud.com.", "Open AcmeCloud.", "Open Acme's Cloud."]) assert.ok(mentions(text, "Acme Cloud"), text);
+  assert.ok(mentions("Open Acme Cloud.", "AcmeCloud"));
+  assert.ok(mentions("Open acmecloud.", "AcmeCloud"));
+  assert.ok(mentions("Open acme.com now.", "acme.com"));
+});
+
+test("every word of a Russian or Ukrainian hide term is found in its cases", () => {
+  const cases = {
+    "Иван Петров": ["Позвоните Ивану Петрову завтра.", "Поговорите с Иваном Петровым."],
+    "Мария Иванова": ["Спросите Марию Иванову.", "Отчёт Марии Ивановой."],
+    "Дмитрий Достоевский": ["Письмо Дмитрию Достоевскому."],
+    "Андрій Шевченко": ["Лист Андрієві Шевченку."],
+    Сергей: ["Письмо Сергею от Сергея."],
+    Лена: ["Позвоните Лене."],
+    Павел: ["Позвоните Павлу."],
+    Ольга: ["Подзвоніть Ользі."],
+    Федір: ["Лист Федора."],
+    Сбербанк: ["Зайдите в сбербанковский кабинет."],
+  };
+  for (const [term, texts] of Object.entries(cases)) for (const text of texts) assert.ok(mentions(text, term), `${term}: ${text}`);
+});
+
+test("a word that only starts like a Russian hide term is not one", () => {
+  const others = { Настя: "Откройте настройки, это настоящий отчёт.", Вера: "Верно, мы верим.", Кот: "Кто это, который час?", Виктория: "Откройте викторину.", Олег: "Спросите Ольгу.", Максим: "Максимальный тариф." };
+  for (const [term, text] of Object.entries(others)) assert.ok(!mentions(text, term), `${term}: ${text}`);
 });
 
 test("a Russian or Ukrainian number matches by its value, in digits or in words, in any case", () => {
