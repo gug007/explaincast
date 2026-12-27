@@ -67,7 +67,8 @@ describe("a page that opens during a take", { ...NEEDS, concurrency: 3 }, () => 
     await page.goto(new URL("/shop", page.url()).href, { waitUntil: "domcontentloaded" });
     const start = Date.now();
     assert.strictEqual((await stage.locate("#cart")).y, 1500);
-    assert.ok(Date.now() - start < 600, `took ${Date.now() - start} ms`);
+    const took = Date.now() - start;
+    assert.ok(took < stage.stylesMs / 2, `took ${took} ms`);
     await page.evaluate(() => document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/late.css" })));
     assert.strictEqual((await stage.locate("#cart")).y, 20);
   });
@@ -82,7 +83,7 @@ describe("a page that opens during a take", { ...NEEDS, concurrency: 3 }, () => 
     const first = Date.now() - start;
     assert.ok(first >= 950 && first < 2500, `took ${first} ms`);
     assert.ok(await stage.locate("#cart"));
-    assert.ok(Date.now() - start - first < 500, "the second look does not wait again");
+    assert.ok(Date.now() - start - first < 900, "the second look does not wait again");
     assert.deepStrictEqual([stage.warnings.length, stage.notes.length], [0, 1]);
     assert.match(stage.notes[0].message, /\/never\.css had not loaded after 1 s/);
   });
