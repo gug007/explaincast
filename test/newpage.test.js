@@ -87,14 +87,19 @@ describe("a page that opens during a take", { ...NEEDS, concurrency: 3 }, () => 
     assert.match(stage.notes[0].message, /\/never\.css had not loaded after 1 s/);
   });
 
+  // A busy computer is slow to answer the page's calls, which do count, so
+  // this looks at the time taken off the clock and not at what is left on it.
   test("a check does not count the wait for styles as the take's time", async (t) => {
-    const { stage, page } = await stageOn(t, { "/": html(HEADER), "/late.css": { css: "", ms: 800 } }, { fast: true });
+    const { stage, page } = await stageOn(t, { "/": html(HEADER), "/never.css": { ms: null } }, { fast: true });
+    stage.stylesMs = 800;
     stage.jump(5000);
+    const start = Date.now();
     const before = stage.now();
-    await page.evaluate(() => document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/late.css" })));
+    await page.evaluate(() => document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/never.css" })));
     await stage.locate("#cart");
     const counted = stage.now() - before;
-    assert.ok(counted < 400, `counted ${counted} ms`);
+    const real = Date.now() - start;
+    assert.ok(real - counted >= 750, `counted ${counted} of ${real} ms`);
   });
 
   test("a link, a named target, a <base> and window.open that would open a tab open in the recorded page, once", async (t) => {

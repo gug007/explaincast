@@ -12,6 +12,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { ffmpeg } = require("./ffmpeg");
+const { move } = require("./files");
 const { track, toFrames } = require("./keyframes");
 const { FPS, MASTER_OUT, MASTER_TAGS } = require("./compose");
 const { CARD_FADE_MS, OPEN_LIFT, POOLS_AT_REST } = require("./overlay");
@@ -25,7 +26,7 @@ const EYEBROW = { x: 64, y: 150, h: 72 };
 const TITLE = { top: 236, bottom: 440, font: 104 };
 const CAPTION = { mid: 1550, h: 200, font: 64, chars: 20 };
 const KEYS = { scale: 0.75, mid: WIN.y + WIN.size - 90 };
-const SANS = `-apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif`;
+const SANS = `-apple-system, "SF Pro Display", "Helvetica Neue", "Segoe UI", Arial, sans-serif`;
 const LIT = "#ffd84d";
 // The crop moves once the pointer is this share of the square's side from its
 // middle, and not for less than `minPx` of the normal picture; a move lasts the glide
@@ -403,7 +404,7 @@ async function renderVertical({ dir, file, take, timeline, lines, video, look, b
       const audioIn = add("-i", audioFrom);
       await ffmpeg([...inputs, "-filter_complex", parts.join(";"), "-map", "[vout]", "-map", `${audioIn}:a`, ...encode, "-c:a", "copy", "-t", sec(totalMs), "-movflags", "+faststart", "-f", "mp4", part], { onTime: (ms) => onProgress(ms / totalMs) });
     }
-    fs.renameSync(part, file);
+    move(part, file);
     const ms = Math.round(Number(probe(file, "format=duration").split("\n")[0]) * 1000);
     return { file, ms };
   } finally {

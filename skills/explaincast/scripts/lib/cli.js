@@ -32,6 +32,6 @@ function parseCli(argv, { script, positional = "required" } = {}) {
 
 // A path (anything with a slash) is used as it is; a bare slug is looked up
 // under `root`.
-const videoDir = (arg, root) => (arg.includes("/") ? path.resolve(arg) : path.join(root, arg));
+const videoDir = (arg, root) => (arg.includes("/") || arg.includes(path.sep) ? path.resolve(arg) : path.join(root, arg));
 
 module.exports = { parseCli, videoDir };

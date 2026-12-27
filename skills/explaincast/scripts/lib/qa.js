@@ -1,7 +1,6 @@
 // Checks a finished take and writes qa/report.json:
-// - the screen, read with macOS's text recognition once a second: the user's
-//   account name, full name, computer name, email and home path, any email
-//   address, video.json "hide" terms, and error text
+// - the screen, read once a second (ocr.js): who is recording (identity.js),
+//   any email address, video.json "hide" terms, and error text
 // - clicks the take had to retry (timeline warnings)
 // - dead air: pauses between lines longer than 2.5 s
 // - loudness and true peak of the finished MP4
@@ -15,7 +14,10 @@ const crypto = require("crypto");
 const { execFileSync, spawnSync } = require("child_process");
 const { mmss } = require("./chapters");
 const { MASTER } = require("./mix");
-const { helper } = require("./helpers");
+const { identity, namesToFind } = require("./identity");
+const { readText, unreadable } = require("./ocr");
+const { fold, shows } = require("./alphabets");
+const { languageOf } = require("./language");
 const { STILL_OUT } = require("./compose");
 const { mapTime } = require("./edit");
 const { transcriptGaps } = require("./words");
@@ -37,46 +39,6 @@ const ERROR_TEXT = [
 ];
 
 const run = (cmd, argv) => spawnSync(cmd, argv, { encoding: "utf8", maxBuffer: 1 << 26 });
-const out = (cmd, argv) => (run(cmd, argv).stdout || "").trim();
-
-// Who is recording: never written to the repo, only matched against the take.
-function identity() {
-  const terms = [];
-  const add = (text, why, min = 3) => {
-    const t = (text || "").trim().toLowerCase();
-    if (t.length >= min && !terms.some((x) => x.text === t)) terms.push({ text: t, why });
-  };
-  add(os.userInfo().username, "account name");
-  add(os.homedir(), "home folder path");
-  const full = out("id", ["-F"]);
-  add(full, "full name");
-  for (const part of full.split(/\s+/)) add(part, "full name", 4);
-  add(out("scutil", ["--get", "ComputerName"]), "computer name");
-  add(out("scutil", ["--get", "LocalHostName"]), "computer name");
-  add(out("git", ["config", "--global", "user.email"]), "email");
-  return terms.map((t) => ({ ...t, re: new RegExp(`(?<![a-z0-9])${t.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`) }));
-}
-
-// The text macOS reads in each image, by its path.
-function readText(files) {
-  const text = new Map();
-  const bin = helper("ocr");
-  for (let i = 0; i < files.length; i += 40) {
-    const r = run(bin, files.slice(i, i + 40));
-    if (r.status !== 0) throw new Error(`text recognition failed (${r.status ?? r.signal}): ${(r.stderr || "").slice(-200)}`);
-    for (const line of r.stdout.split("\n")) {
-      const [file, ...rest] = line.split("\t");
-      if (!file) continue;
-      text.set(file, `${text.get(file) || ""}\n${rest.join("\t")}`);
-    }
-  }
-  return text;
-}
-
-// Text as a "hide" term is looked for in it: lowercase, with no accents (so
-// "ё" is "е") and every apostrophe one, since text recognition reads the ʼ
-// and ’ of "зʼявиться" as '.
-const fold = (t) => t.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[ʼʻ‘’`´]/g, "'");
 
 // What on-screen `text` must not show: the recorder's own details (`terms`,
 // from identity()), video.json "hide" terms, email addresses and error text.
@@ -85,8 +47,8 @@ function screenHits(text, terms, hide = [], privacy = "FAIL") {
   const low = text.toLowerCase();
   const folded = fold(text);
   const hits = [];
-  for (const t of terms) if (t.re.test(low)) hits.push({ key: `id:${t.text}`, level: privacy, message: `your ${t.why} ("${t.text}") is on screen` });
-  for (const term of hide) if (folded.includes(fold(term))) hits.push({ key: `hide:${term}`, level: privacy, message: `"${term}" (video.json hide) is on screen` });
+  for (const t of terms) if (t.re.test(low) || shows(folded, t.text, { whole: true })) hits.push({ key: `id:${t.text}`, level: privacy, message: `your ${t.why} ("${t.text}") is on screen` });
+  for (const term of hide) if (shows(folded, term)) hits.push({ key: `hide:${term}`, level: privacy, message: `"${term}" (video.json hide) is on screen` });
   // The domain ends in letters: "root@dev-server" read beside "Connecting..."
   // is an ssh target, not an address.
   for (const m of low.match(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/g) || []) {
@@ -97,7 +59,8 @@ function screenHits(text, terms, hide = [], privacy = "FAIL") {
 }
 
 // Text on screen per second of the take, reading each distinct frame once.
-function readScreen(raw) {
+// `names` are the ones it is read for.
+function readScreen(raw, language, names) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-qa-"));
   try {
     execFileSync("ffmpeg", ["-v", "error", "-i", raw, "-vf", "fps=1", "-q:v", "3", path.join(tmp, "%05d.jpg")]);
@@ -109,7 +72,7 @@ function readScreen(raw) {
       byHash.get(h).push(f);
     }
     const unique = [...byHash.values()].map((fs2) => path.join(tmp, fs2[0]));
-    const text = readText(unique);
+    const text = readText(unique, { language, terms: names });
     if (unique.length && ![...text.values()].some((t) => t.trim())) throw new Error("text recognition read nothing on any frame");
     const perSecond = [];
     for (const [, group] of byHash) {
@@ -133,20 +96,22 @@ function ranges(seconds) {
   return out2.map(([a, b]) => (a === b ? mmss(a * 1000) : `${mmss(a * 1000)}–${mmss(b * 1000)}`)).join(", ");
 }
 
-function screenChecks(raw, clock, { hide = [], privacy = "FAIL" }) {
+function screenChecks(raw, clock, { hide = [], privacy = "FAIL", language }) {
   const checks = [];
-  const screen = readScreen(raw);
+  const terms = identity();
+  const names = namesToFind(terms, hide);
+  const screen = readScreen(raw, language, names);
   const hits = new Map();
   const note = (key, level, message, s) => {
     if (!hits.has(key)) hits.set(key, { level, message, seconds: [] });
     hits.get(key).seconds.push(s);
   };
-  const terms = identity();
   for (const { s, text } of screen) {
     for (const h of screenHits(text, terms, hide, privacy)) note(h.key, h.level, h.message, s);
   }
   for (const h of hits.values()) checks.push({ level: h.level, check: "screen", message: `${h.message} at ${ranges(h.seconds)}${clock}` });
   if (!hits.size) checks.push({ level: "OK", check: "screen", message: `read ${screen.length} s of the take: none of your own details, "hide" terms, email addresses or error text (it knows no other names)` });
+  for (const name of unreadable(names)) checks.push({ level: "WARN", check: "screen", message: `"${name}" may have been missed: text recognition here doesn't know all its letters, so look for it in the video yourself` });
   return checks;
 }
 
@@ -256,7 +221,7 @@ function runQa({ dir, mp4, raw, timeline, video, quality, screenOnly = false, pr
   fs.mkdirSync(qaDir, { recursive: true });
   const checks = [];
   try {
-    checks.push(...screenChecks(raw, timeline.edit ? " (take time)" : "", { hide: video.hide, privacy }));
+    checks.push(...screenChecks(raw, timeline.edit ? " (take time)" : "", { hide: video.hide, privacy, language: languageOf(video) }));
   } catch (e) {
     checks.push({ level: "FAIL", check: "screen", message: `the screen could not be read, so nothing was checked for names or errors: ${e.message}` });
   }
@@ -282,4 +247,4 @@ function runQa({ dir, mp4, raw, timeline, video, quality, screenOnly = false, pr
   return report;
 }
 
-module.exports = { runQa, takeChecks, identity, readText, screenHits, voiceCheck };
+module.exports = { runQa, takeChecks, screenHits, voiceCheck };

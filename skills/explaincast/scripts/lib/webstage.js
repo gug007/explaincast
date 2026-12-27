@@ -11,9 +11,11 @@ const { ZOOM } = require("./layout");
 const { OVERLAY_CSS, CURSOR_SVG, HOTSPOT, installStage } = require("./overlay");
 const { mockRoutes } = require("./fixtures");
 const { qualityOf } = require("./quality");
+const { MAC } = require("./platform");
 const { drawBar, barGraph, emulate, finger, FINGER, installFinger, topOfPage } = require("./phone");
 
-const KEY_NAMES = { cmd: "Meta", shift: "Shift", alt: "Alt", ctrl: "Control", return: "Enter", enter: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: "Space", delete: "Backspace", down: "ArrowDown", up: "ArrowUp" };
+// A Mac's delete key is what a PC calls Backspace, and a PC has a Delete too.
+const KEY_NAMES = { cmd: "Meta", shift: "Shift", alt: "Alt", ctrl: "Control", return: "Enter", enter: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: "Space", backspace: "Backspace", delete: MAC ? "Backspace" : "Delete", down: "ArrowDown", up: "ArrowUp" };
 
 class Screencast {
   latest = null;

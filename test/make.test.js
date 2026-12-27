@@ -4,6 +4,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { homeEnv } = require("./home");
+const { CORE } = require("../skills/explaincast/scripts/lib/browser");
 
 const MAKE = path.join(__dirname, "../skills/explaincast/scripts/lib/make.js");
 
@@ -17,7 +19,7 @@ function make(t, video, ...flags) {
   const dir = path.join(root, "video");
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, "video.json"), JSON.stringify(video));
-  const env = { ...process.env, HOME: root, EXPLAINCAST_DIR: root, OPENAI_API_KEY: "sk-test" };
+  const env = { ...homeEnv(root), PLAYWRIGHT_CORE: CORE, EXPLAINCAST_DIR: root, OPENAI_API_KEY: "sk-test" };
   const { status, stdout, stderr } = spawnSync(process.execPath, ["--require", offline, MAKE, dir, ...flags], { env, encoding: "utf8" });
   return { status, out: stdout + stderr };
 }

@@ -10,7 +10,10 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
-const { identity, readText, screenHits } = require("./qa");
+const { identity, namesToFind } = require("./identity");
+const { screenHits } = require("./qa");
+const { readText } = require("./ocr");
+const { languageOf } = require("./language");
 
 // Before the next line's beat moves anything.
 const SETTLE_MS = 150;
@@ -184,7 +187,7 @@ function measure(raw, ms, captureIn, samples) {
 // The first ranked still the screen check has nothing against. A still that
 // can't be read is taken as it is, since the take's own screen check then
 // fails the video anyway.
-function firstClean(ranked, raw, captureIn, hide, log) {
+function firstClean(ranked, raw, captureIn, { hide, language }, log) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-cover-"));
   try {
     const terms = identity();
@@ -196,7 +199,7 @@ function firstClean(ranked, raw, captureIn, hide, log) {
       execFileSync("ffmpeg", ["-v", "error", "-y", "-ss", (m.ms / 1000).toFixed(3), "-i", raw, "-frames:v", "1", "-vf", `scale=${captureIn}`, "-q:v", "2", jpg]);
       let text;
       try {
-        text = readText([jpg]).get(jpg) || "";
+        text = readText([jpg], { language, terms: namesToFind(terms, hide) }).get(jpg) || "";
       } catch (e) {
         log(`thumbnail: could not read the still for names and errors (${e.message})`);
         return m;
@@ -222,7 +225,7 @@ function chooseCover({ raw, timeline, video, words, zooms = [], captureIn, log =
     return s ? [{ ...m, ...s }] : [];
   });
   const ranked = rankMoments(measured);
-  const pick = firstClean(ranked, raw, captureIn, video.hide, log);
+  const pick = firstClean(ranked, raw, captureIn, { hide: video.hide, language: languageOf(video) }, log);
   if (!pick) return { cover: null, ranked };
   return { cover: coverAt(pick, words, timeline), pick, ranked };
 }

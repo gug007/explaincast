@@ -3,10 +3,10 @@
 // videos with explaincast, like lpm, writes here, and the "pronounce" and
 // "heard" entries every new video starts with (new.js).
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
+const { CONFIG } = require("./platform");
 
-const SETTINGS = path.join(os.homedir(), "Library", "Application Support", "explaincast", "settings.json");
+const SETTINGS = path.join(CONFIG, "settings.json");
 
 function userSettings(file = SETTINGS) {
   let text;

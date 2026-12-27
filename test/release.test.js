@@ -1,6 +1,8 @@
 // scripts/release.sh with git and gh played by a script that writes down what
-// it was asked: nothing here commits, tags or pushes.
-const { test } = require("node:test");
+// it was asked: nothing here commits, tags or pushes. release.sh is run by the
+// maintainer, on a Mac or Linux.
+const nodeTest = require("node:test");
+const test = process.platform === "win32" ? nodeTest.skip : nodeTest;
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");

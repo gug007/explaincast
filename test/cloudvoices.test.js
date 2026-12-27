@@ -12,6 +12,7 @@ const { pcmWav, wavPcm } = require("../skills/explaincast/scripts/lib/pcm");
 const { makeVoice } = require("../skills/explaincast/scripts/lib/voice");
 const local = require("../skills/explaincast/scripts/lib/local");
 const { wav } = local;
+const { keySteps } = require("../skills/explaincast/scripts/lib/keys");
 
 const BEFORE = "2026-12-10";
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
@@ -105,7 +106,7 @@ test("a realtime clip is a 24 kHz WAV, with the key sent as a subprotocol when t
   assert.deepStrictEqual(wavPcm(clip), { pcm: Buffer.from([5, 0, 6, 0]), rate: 24000 });
 
   const refusing = () => new FakeSocket(() => [], [{ type: "error", error: { code: "invalid_api_key", message: "Incorrect API key provided" } }]);
-  await assert.rejects(realtime.speakWith(findModel("gpt-realtime-2.1"), "Hi.", { voice: "marin", label: "tts b" }, refusing), /tts b: OpenAI refused the API key[\s\S]*security add-generic-password -s explaincast -a openai/);
+  await assert.rejects(realtime.speakWith(findModel("gpt-realtime-2.1"), "Hi.", { voice: "marin", label: "tts b" }, refusing), (e) => /tts b: OpenAI refused the API key/.test(e.message) && e.message.includes(keySteps("openai")));
 });
 
 test("a Gemini request names the model and voice, and a style only when there is one", () => {
@@ -154,7 +155,7 @@ test("Google's refusals say what to do about a new key", () => {
   assert.match(disabled.message, /^tts a: Google returned 403: Cloud Text-to-Speech API has not been used/);
   assert.match(disabled.message, /https:\/\/console\.cloud\.google\.com\/apis\/library\/texttospeech\.googleapis\.com/);
   assert.match(google.refusal("tts a", 403, '{"error":{"message":"This API method requires billing to be enabled."}}', "google-cloud").message, /https:\/\/console\.cloud\.google\.com\/billing/);
-  assert.match(google.refusal("tts a", 400, '{"error":{"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}', "gemini").message, /aistudio\.google\.com\/apikey[\s\S]*-a gemini -U/);
+  assert.match(google.refusal("tts a", 400, '{"error":{"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}', "gemini").message, /aistudio\.google\.com\/apikey[\s\S]*(-a gemini -U|key\.js" gemini)/);
   assert.strictEqual(google.refusal("tts a", 500, "boom", "gemini").message, "tts a: Google returned 500: boom");
 });
 

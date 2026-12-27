@@ -7,6 +7,7 @@
 // webstage.js applies both before the page opens.
 const fs = require("fs");
 const path = require("path");
+const { MACHINE } = require("./platform");
 
 const isMap = (v) => v != null && typeof v === "object" && !Array.isArray(v);
 
@@ -33,7 +34,7 @@ function fixtureProblems(t, dir = null) {
   if (t.clock == null && t.mock == null) return problems;
   if (t.type !== "web") return ['"clock" and "mock" work on a web target only'];
   if (t.clock != null && !((typeof t.clock === "string" || typeof t.clock === "number") && Number.isFinite(new Date(t.clock).getTime()))) {
-    problems.push(`the target's "clock" is a date and time on this Mac's clock, as in "2026-03-14T10:00" (got ${JSON.stringify(t.clock)})`);
+    problems.push(`the target's "clock" is a date and time on this ${MACHINE}'s clock, as in "2026-03-14T10:00" (got ${JSON.stringify(t.clock)})`);
   }
   if (t.mock != null && !isMap(t.mock)) {
     problems.push('the target\'s "mock" maps URL patterns to a file or JSON, as in { "**/api/user": "fixtures/user.json" }');

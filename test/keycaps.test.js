@@ -4,13 +4,22 @@ const { keyCaps, keyBadges, SHOW_MS } = require("../skills/explaincast/scripts/l
 const { Stage, coversNamed } = require("../skills/explaincast/scripts/lib/stage");
 
 test("a combo becomes its keycaps, modifiers as symbols", () => {
-  assert.deepStrictEqual(keyCaps("cmd+shift+k"), ["⌘", "⇧", "K"]);
-  assert.deepStrictEqual(keyCaps("Control+A"), ["⌃", "A"]);
-  assert.deepStrictEqual(keyCaps("Enter"), ["return"]);
-  assert.deepStrictEqual(keyCaps("ArrowDown"), ["↓"]);
-  assert.deepStrictEqual(keyCaps("esc"), ["esc"]);
-  assert.deepStrictEqual(keyCaps("F5"), ["F5"]);
-  assert.deepStrictEqual(keyCaps("cmd++"), ["⌘", "+"]);
+  const mac = (combo) => keyCaps(combo, { mac: true });
+  assert.deepStrictEqual(mac("cmd+shift+k"), ["⌘", "⇧", "K"]);
+  assert.deepStrictEqual(mac("Control+A"), ["⌃", "A"]);
+  assert.deepStrictEqual(mac("Enter"), ["return"]);
+  assert.deepStrictEqual(mac("ArrowDown"), ["↓"]);
+  assert.deepStrictEqual(mac("esc"), ["esc"]);
+  assert.deepStrictEqual(mac("F5"), ["F5"]);
+  assert.deepStrictEqual(mac("cmd++"), ["⌘", "+"]);
+});
+
+test("off a Mac the keys carry the names on a PC's keyboard", () => {
+  const pc = (combo) => keyCaps(combo, { mac: false });
+  assert.deepStrictEqual(pc("ctrl+shift+k"), ["Ctrl", "Shift", "K"]);
+  assert.deepStrictEqual(pc("Alt+Enter"), ["Alt", "Enter"]);
+  assert.deepStrictEqual(pc("ArrowDown"), ["↓"]);
+  assert.deepStrictEqual([pc("Delete"), pc("Backspace")], [["Delete"], ["Backspace"]], "a PC has both keys");
 });
 
 test("the same keys again while their badge is up keep it up; other keys replace it", () => {

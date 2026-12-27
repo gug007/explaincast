@@ -18,19 +18,33 @@ env:
 
 jobs:
   test:
-    name: Tests and one real video
-    runs-on: macos-latest
+    name: Tests and one real video (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install ffmpeg, Playwright and Chromium
+        if: runner.os == 'macOS'
         run: |
           brew install ffmpeg
           npm install -g @playwright/cli@0.1.25
           node "$(npm root -g)/@playwright/cli/node_modules/playwright-core/cli.js" install chromium
+      - name: Install ffmpeg, Playwright, Chromium and the text reader
+        if: runner.os != 'macOS'
+        run: node skills/explaincast/scripts/setup.js ffmpeg chromium reader
+      - name: Put explaincast's ffmpeg on PATH for the tests
+        if: runner.os != 'macOS'
+        run: node -p 'require("./skills/explaincast/scripts/lib/ownffmpeg").BIN' >> "$GITHUB_PATH"
       - name: Run the tests
         run: node --test test/*.test.js
       - name: Record and render the sample video
@@ -39,7 +53,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: sample-video
+          name: sample-video-${{ matrix.os }}
           path: |
             ${{ runner.temp }}/video/sample-video/sample-video.mp4
             ${{ runner.temp }}/video/sample-video/qa

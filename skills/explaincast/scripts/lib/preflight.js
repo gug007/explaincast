@@ -1,20 +1,25 @@
-// node preflight.js [<video folder>] [flags], run by take.sh before make.js.
-// Sets up what it can (Chromium, the music bed, the native helpers, the local
-// voice) and lists the rest with the step that fixes it, exiting 1.
+// node preflight.js [<video folder>] [flags], run by take.js before make.js.
+// Sets up what it can (Chromium, the music bed, text recognition, the local
+// voice, and off a Mac Playwright and ffmpeg) and lists the rest with the step
+// that fixes it, exiting 1.
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { DEFAULT_BED } = require("./mix");
 const { parseCli, videoDir } = require("./cli");
 const { lintDir } = require("./lint");
 const { helper } = require("./helpers");
+const { MAC, MACHINE, VIDEOS, onPath } = require("./platform");
+const { setupFfmpeg } = require("./ownffmpeg");
+const { setupChromium } = require("./chromium");
+const { setupOcr } = require("./ocr");
+const { languageOf } = require("./language");
+const { identity, namesToFind } = require("./identity");
 const { audienceOf } = require("./audience");
 const { narratorOf } = require("./voice");
 const local = require("./local");
 const { keySteps, hasKey } = require("./keys");
 
-const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 let cli;
 try {
   cli = parseCli(process.argv.slice(2), { script: "preflight.js", positional: "optional" });
@@ -23,7 +28,7 @@ try {
   process.exit(2);
 }
 const { o } = cli;
-const dir = cli.video ? videoDir(cli.video, ROOT) : null;
+const dir = cli.video ? videoDir(cli.video, VIDEOS) : null;
 const videoFile = dir && path.join(dir, "video.json");
 const video = videoFile && fs.existsSync(videoFile) ? JSON.parse(fs.readFileSync(videoFile, "utf8")) : {};
 const muxOnly = !!o["mux-only"];
@@ -34,29 +39,41 @@ const done = [];
 const missing = [];
 const notes = [];
 const run = (cmd, argv, opts = {}) => spawnSync(cmd, argv, { encoding: "utf8", ...opts });
-const onPath = (bin) => run("/usr/bin/which", [bin]).status === 0;
+const say = (m) => console.log(`preflight: ${m}`);
 const host = process.env.__CFBundleIdentifier || process.env.TERM_PROGRAM || "the terminal app";
 
-function tools() {
-  if (process.platform !== "darwin") missing.push("macOS: the capture and the checks use its screen and text recognition APIs");
+// Sets a part up and notes what that did, or lists it as missing.
+async function setUp(part, install) {
+  try {
+    const did = await install(say);
+    if (did) done.push(did);
+  } catch (e) {
+    missing.push(`${part}: ${e.message}`);
+  }
+}
+
+const hasXcodeTools = () => run("xcode-select", ["-p"]).status === 0;
+
+function macTools() {
   for (const bin of ["ffmpeg", "ffprobe"]) if (!onPath(bin)) missing.push(`${bin}: brew install ffmpeg`);
   if (onPath("ffmpeg") && !run("ffmpeg", ["-hide_banner", "-encoders"]).stdout.includes("libx264")) missing.push("ffmpeg without libx264: brew reinstall ffmpeg");
-  if (run("xcode-select", ["-p"]).status !== 0) missing.push("Xcode Command Line Tools: xcode-select --install");
+  if (!hasXcodeTools()) missing.push("Xcode Command Line Tools: xcode-select --install");
+}
+
+async function tools() {
+  if (MAC) return macTools();
+  if (windowTake) missing.push("a Mac: a desktop app is recorded there only; on this computer use a web target");
+  await setUp("ffmpeg", setupFfmpeg);
 }
 
 function chromium() {
-  let browser;
   try {
-    browser = require("./browser");
+    const { did, lacks } = setupChromium(say);
+    done.push(...did);
+    if (lacks) missing.push(lacks);
   } catch (e) {
     missing.push(e.message);
-    return;
   }
-  if (browser.CHROME && fs.existsSync(browser.CHROME)) return;
-  const cliPath = path.join(browser.CORE, "cli.js");
-  console.log("preflight: downloading Playwright's Chromium");
-  if (run(process.execPath, [cliPath, "install", "chromium"], { stdio: "inherit" }).status === 0) done.push("installed Playwright's Chromium");
-  else missing.push(`Playwright's Chromium: node "${cliPath}" install chromium`);
 }
 
 async function music() {
@@ -95,8 +112,8 @@ async function voice() {
   }
   if (engine !== local && (engine.key === "openai" || hasKey("openai"))) return;
   try {
-    done.push(...(await local.setup((m) => console.log(`preflight: ${m}`))));
-    if (engine !== local) notes.push("the Google voice's words are timed on this Mac by the local voice's Whisper, which hears English only; an OpenAI API key times them in any language");
+    done.push(...(await local.setup(say)));
+    if (engine !== local) notes.push(`the Google voice's words are timed on this ${MACHINE} by the local voice's Whisper, which hears English only; an OpenAI API key times them in any language`);
   } catch (e) {
     missing.push(engine === local ? `the local voice: ${e.message}` : `an OpenAI API key or the local voice, to time the Google voice's words: the local voice couldn't be set up (${e.message})\n${keySteps("openai")}`);
   }
@@ -110,9 +127,19 @@ function script() {
   for (const w of warnings) notes.push(`${path.basename(dir)}: ${w}`);
 }
 
-function helpers() {
-  if (run("xcode-select", ["-p"]).status !== 0) return;
-  for (const name of ["ocr", ...(windowTake ? ["appcap", "winat", "winplace", "ocrbox"] : [])]) {
+// The reader of the finished video's screen. On a Mac it takes seconds to build,
+// so every run has it; anywhere else it is a download, left for a run that
+// renders.
+async function reader() {
+  const renders = dir && video.target && audio && !o["speak-only"];
+  if (MAC ? !hasXcodeTools() : !renders) return;
+  const terms = MAC ? [] : namesToFind(identity(), video.hide);
+  await setUp("text recognition, for the checks", (log) => setupOcr({ language: languageOf(video), terms }, log));
+}
+
+function windowHelpers() {
+  if (!MAC || !windowTake || !hasXcodeTools()) return;
+  for (const name of ["appcap", "winat", "winplace", "ocrbox"]) {
     try {
       helper(name);
     } catch (e) {
@@ -133,7 +160,7 @@ let locked = (session?["CGSSessionScreenIsLocked"] as? Bool) ?? false
 print(screen, ax, locked)`;
 
 function permissions() {
-  if (!windowTake) return;
+  if (!MAC || !windowTake) return;
   if (!onPath("cliclick")) missing.push("cliclick, for the real pointer and typing: brew install cliclick");
   const settings = (pane) => `open "x-apple.systempreferences:com.apple.preference.security?${pane}"`;
   const [screen, ax, locked] = (run("swift", ["-e", PERMISSIONS], { timeout: 60000 }).stdout || "").trim().split(" ");
@@ -146,12 +173,13 @@ function permissions() {
 }
 
 async function main() {
-  tools();
+  await tools();
   chromium();
   await music();
   await voice();
   script();
-  helpers();
+  await reader();
+  windowHelpers();
   permissions();
   for (const d of done) console.log(`preflight: ${d}`);
   for (const n of notes) console.log(`preflight: note: ${n}`);

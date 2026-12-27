@@ -4,12 +4,14 @@
 // own folder; a take that fails or is interrupted never touches them. A clean
 // dry run on the real clips keeps its capture, and the next take uses it
 // instead of recording the same thing again; so does a run after a take that
-// nothing it was recorded from has changed since.
+// nothing it was recorded from has changed since, or that could not replace
+// the current one.
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { alignWords, heardTable } = require("./words");
 const { lacks } = require("./quality");
+const { move, moveAll } = require("./files");
 
 const TAKES = "_takes";
 const SCRIPT_FILES = ["video.json", "beats.js"];
@@ -67,7 +69,7 @@ function failTake(take, error) {
   if (take.partial) fs.writeFileSync(path.join(take.folder, "timeline.partial.json"), JSON.stringify(take.partial, null, 2));
   fs.writeFileSync(path.join(take.folder, "error.txt"), `${error.stack || error}\n`);
   take.failedAt = `${take.folder}-failed`;
-  fs.renameSync(take.folder, take.failedAt);
+  move(take.folder, take.failedAt);
   return take.failedAt;
 }
 
@@ -80,10 +82,13 @@ function rewriteCardFiles(timelineFile, fromDir, toDir) {
 }
 
 // The current take's files (`media`, relative to the video folder) move into
-// its folder, then the new take's raw capture and timeline become current.
+// its folder, then the new take's raw capture and timeline become current. When
+// one of them can't move, since Windows holds on to a file that is open, all of
+// them stay, and the new take is kept for the next run.
 function promote(dir, take, media) {
   const hasCurrent = ["record.mkv", "timeline.json"].some((f) => fs.existsSync(path.join(dir, f)));
   let archived = null;
+  const moves = [];
   if (hasCurrent) {
     let oldId = null;
     try {
@@ -99,11 +104,17 @@ function promote(dir, take, media) {
     for (const name of media) {
       const from = path.join(dir, name);
       const to = path.join(archived, name);
-      if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+      if (fs.existsSync(from) && !fs.existsSync(to)) moves.push([from, to]);
     }
-    rewriteCardFiles(path.join(archived, "timeline.json"), path.join(dir, "cards"), path.join(archived, "cards"));
   }
-  for (const name of ["record.mkv", "timeline.json"]) fs.renameSync(path.join(take.folder, name), path.join(dir, name));
+  for (const name of ["record.mkv", "timeline.json"]) moves.push([path.join(take.folder, name), path.join(dir, name)]);
+  try {
+    moveAll(moves);
+  } catch (e) {
+    fs.writeFileSync(take.timeline, JSON.stringify({ ...readTimeline(take.timeline), reuse: true }, null, 2));
+    throw new Error(`the current take could not make way for the new one, which is in ${take.folder}: ${e.message}`);
+  }
+  if (archived) rewriteCardFiles(path.join(archived, "timeline.json"), path.join(dir, "cards"), path.join(archived, "cards"));
   return archived;
 }
 
@@ -172,19 +183,20 @@ function cleanTake(raw, file, key, need) {
   return timeline && timeline.key === key && !timeline.warnings?.length && !lacks(timeline, need) ? timeline : null;
 }
 
-// The newest take, when it is a dry run kept for `key` that does for `need`.
-function dryTakeFor(dir, key, need) {
+// The newest take, when it was kept for `key` and does for `need`: a dry run,
+// or a take that could not replace the current one.
+function keptTakeFor(dir, key, need) {
   const id = takeFolders(dir).at(-1);
-  if (!id?.endsWith("-dry")) return null;
+  if (!id) return null;
   const folder = path.join(dir, TAKES, id);
-  const take = { id, folder, dry: true, raw: path.join(folder, "record.mkv"), timeline: path.join(folder, "timeline.json") };
+  const take = { id, folder, dry: id.endsWith("-dry"), raw: path.join(folder, "record.mkv"), timeline: path.join(folder, "timeline.json") };
   return cleanTake(take.raw, take.timeline, key, need)?.reuse ? take : null;
 }
 
-// The dry run made the take: its log carries on with the render, and once
+// The kept take is the take: its log carries on with the render, and once
 // promoted its timeline is a take's like any other. Returns where the
 // previous take went, if there was one, and how to stop the log.
-function useDryTake(dir, take, media) {
+function useKeptTake(dir, take, media) {
   const stopLog = teeLog(path.join(take.folder, "take.log"));
   const archived = promote(dir, take, media);
   const file = path.join(dir, "timeline.json");
@@ -202,4 +214,4 @@ function freeFolder(base) {
   for (let i = 2; ; i++) if (!fs.existsSync(`${base}-${i}`)) return `${base}-${i}`;
 }
 
-module.exports = { beginTake, failTake, promote, finishDryTake, takeKey, dryTakeFor, useDryTake, currentTakeFor, RENDER_ONLY };
+module.exports = { beginTake, failTake, promote, finishDryTake, takeKey, keptTakeFor, useKeptTake, currentTakeFor, RENDER_ONLY };

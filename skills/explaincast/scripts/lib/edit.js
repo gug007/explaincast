@@ -108,7 +108,7 @@ async function badge(dir, speed) {
     const page = await browser.newPage({ viewport: { width: 260, height: 104 }, deviceScaleFactor: 2 });
     await page.setContent(`<!doctype html><style>
       html, body { margin: 0; background: transparent; }
-      .pill { position: absolute; inset: 10px; border-radius: 42px; background: rgba(235, 229, 217, 0.96); box-shadow: 0 6px 22px rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; gap: 14px; font: 700 44px/1 -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #141414; }
+      .pill { position: absolute; inset: 10px; border-radius: 42px; background: rgba(235, 229, 217, 0.96); box-shadow: 0 6px 22px rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; gap: 14px; font: 700 44px/1 -apple-system, "SF Pro Display", "Helvetica Neue", "Segoe UI", sans-serif; color: #141414; }
       svg { width: 46px; height: 34px; }
     </style><div class="pill"><svg viewBox="0 0 46 34"><path d="M2 3 L22 17 L2 31 Z M24 3 L44 17 L24 31 Z" fill="#141414"/></svg>${speed}×</div>`);
     fs.mkdirSync(dir, { recursive: true });

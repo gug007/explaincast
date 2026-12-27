@@ -1,10 +1,11 @@
-// node make.js <video folder or slug> [flags], run by take.sh after preflight.js.
+// node make.js <video folder or slug> [flags], run by take.js after preflight.js.
 // Records a take into _takes/ (takes.js), then renders the MP4, its captions,
 // chapters and thumbnail, and checks it (qa.js).
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
+const { VIDEOS } = require("./platform");
+const { useOwnFfmpeg } = require("./ownffmpeg");
 const { parseCli, videoDir } = require("./cli");
 const { OUT, ZOOM, frameFor } = require("./layout");
 const { recordTake, renderTimelineCards, GAP_MS, LEAD_MS, TAIL_MS } = require("./record");
@@ -14,9 +15,10 @@ const { keyBadges, renderKeyBadges } = require("./keycaps");
 const { makeVoice } = require("./voice");
 const { stopNote } = require("./stopping");
 const { ffmpeg } = require("./ffmpeg");
+const { move } = require("./files");
 const { Progress } = require("./progress");
 const { DEFAULT_BED, RATE, soundtrack } = require("./mix");
-const { beginTake, failTake, promote, finishDryTake, takeKey, dryTakeFor, useDryTake, currentTakeFor } = require("./takes");
+const { beginTake, failTake, promote, finishDryTake, takeKey, keptTakeFor, useKeptTake, currentTakeFor } = require("./takes");
 const { exitOnSignals, runTeardown, onTeardown } = require("./teardown");
 const { fitLines } = require("./fit");
 const { lintDir, youtubeTodo } = require("./lint");
@@ -34,16 +36,16 @@ const { qualityOf, recordingOf, lacks, checksOf, encodeArgs, zoomsAt } = require
 const { setHeard } = require("./words");
 const { languageOf, languageProblem, isLanguage, wordMs, wordsFor } = require("./language");
 
-const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
 let o, DIR;
 try {
   const cli = parseCli(process.argv.slice(2), { script: "make.js" });
   o = cli.o;
-  DIR = videoDir(cli.video, ROOT);
+  DIR = videoDir(cli.video, VIDEOS);
 } catch (e) {
   console.error(e.message);
   process.exit(2);
 }
+useOwnFfmpeg();
 const slug = path.basename(DIR);
 const DEFAULT_STYLE =
   "Talk like a real person casually showing a colleague how something works, over their shoulder: relaxed, natural, everyday intonation with small pauses. Not a voiceover artist or announcer, no over-enunciation, moderate pace. Keep every word crisp and easy to catch.";
@@ -104,14 +106,15 @@ function planSteps(ms, { taken = muxOnly, toSpeak = 0 } = {}) {
 
 // A clean dry run on the real clips, made from the same script, clips and
 // page, is the take this one would record again; the render uses it as it is.
+// So is a take that could not replace the current one.
 const SAME = `the same ${video.target.file ? "video.json, beats.js, clips and page" : "video.json, beats.js and clips"}`;
 const FRESH = "--fresh records a new one, as after a change to the app or its data";
-function useDryRun(key) {
-  const kept = dryTakeFor(DIR, key, recording);
+function useKept(key) {
+  const kept = keptTakeFor(DIR, key, recording);
   if (!kept) return false;
   const min = Math.round((Date.now() - fs.statSync(kept.timeline).mtimeMs) / 60000);
-  const { archived } = useDryTake(DIR, kept, MEDIA);
-  console.log(`take ${kept.id}: the dry run ${min ? `${min} min ago` : "just now"} recorded ${SAME} with no warnings, so it is the take (${FRESH})`);
+  const { archived } = useKeptTake(DIR, kept, MEDIA);
+  console.log(`take ${kept.id}: the ${kept.dry ? "dry run" : "run"} ${min ? `${min} min ago` : "just now"} recorded ${SAME} with no warnings, so it is the take (${FRESH})`);
   if (archived) console.log(`the previous take moved to ${archived}`);
   return true;
 }
@@ -181,7 +184,7 @@ async function checkFirst() {
 
 async function record(lines) {
   const key = takeKey(DIR, video, lines);
-  if (!dry && !o.fresh && (useCurrentTake(key) || useDryRun(key))) return planSteps(takeMs(lines), { taken: true });
+  if (!dry && !o.fresh && (useCurrentTake(key) || useKept(key))) return planSteps(takeMs(lines), { taken: true });
   if (checksFirst) {
     progress.start("check");
     await checkFirst();
@@ -293,7 +296,7 @@ async function mux(lines, { file, audio = true, share = 1 }) {
 
 // A finished render replaces the MP4 only once it is complete.
 function placeMp4(part) {
-  fs.renameSync(part, P.mp4);
+  move(part, P.mp4);
   console.log(`muxed -> ${P.mp4}`);
 }
 
@@ -304,9 +307,13 @@ async function render(lines) {
   const plan = planEdit({ timeline: taken, video });
   const part = `${P.mp4}.part`;
   if (!plan) {
-    await mux(lines, { file: part });
-    placeMp4(part);
-    return taken;
+    try {
+      await mux(lines, { file: part });
+      placeMp4(part);
+      return taken;
+    } finally {
+      fs.rmSync(part, { force: true });
+    }
   }
   const work = path.join(DIR, ".edit");
   const straight = path.join(work, "straight.mp4");

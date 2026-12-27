@@ -1,10 +1,14 @@
 // The headless Chromium the demo stage, the card renderer and the frame
 // compositor share: Playwright's bundled browser, reached through a global
 // install (`npm install -g @playwright/cli`) so the skill carries no
-// node_modules of its own. PLAYWRIGHT_CORE and CHROME override the lookup.
+// node_modules of its own. Off a Mac, where a global install often needs an
+// administrator, it is explaincast's own copy in the user's cache (chromium.js).
+// PLAYWRIGHT_CORE and CHROME override the lookup.
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { MAC } = require("./platform");
+const { npm } = require("./npm");
+const { PLAYWRIGHT_HOME } = require("./chromium");
 
 const CORE_PATHS = [
   "playwright-core",
@@ -22,13 +26,11 @@ function coreIn(root) {
 // points elsewhere.
 function findCore() {
   if (process.env.PLAYWRIGHT_CORE) return process.env.PLAYWRIGHT_CORE;
+  if (!MAC) return coreIn(path.join(PLAYWRIGHT_HOME, "node_modules"));
   const own = coreIn(path.join(path.dirname(process.execPath), "..", "lib", "node_modules"));
   if (own) return own;
-  try {
-    return coreIn(execFileSync("npm", ["root", "-g"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
-  } catch {
-    return null;
-  }
+  const root = npm(["root", "-g"], { stdio: ["ignore", "pipe", "ignore"] });
+  return root.status === 0 ? coreIn(root.stdout.trim()) : null;
 }
 
 // The revision this playwright-core was built for, else the newest one below
@@ -54,7 +56,7 @@ function findChrome(chromium) {
 }
 
 const CORE = findCore();
-if (!CORE) throw new Error("no playwright-core found: npm install -g @playwright/cli (or set PLAYWRIGHT_CORE)");
+if (!CORE) throw new Error(`no playwright-core found: ${MAC ? "npm install -g @playwright/cli" : "take.js installs it"} (or set PLAYWRIGHT_CORE)`);
 const { chromium } = require(CORE);
 const CHROME = findChrome(chromium);
 

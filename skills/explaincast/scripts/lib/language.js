@@ -58,4 +58,11 @@ const known = (language) => LANGUAGES[language] || LANGUAGES.en;
 const wordMs = (language) => known(language).wordMs;
 const wordsFor = (language) => known(language).words;
 
-module.exports = { guessLanguage, languageOf, languageProblem, isLanguage, wordMs, wordsFor };
+// The three letters an MP4 and Tesseract name a language by.
+const THREE_LETTERS = Object.fromEntries(
+  "en eng ru rus uk ukr es spa de deu fr fra it ita pt por nl nld pl pol tr tur cs ces sk slk sl slv hr hrv sr srp bg bul ro ron hu hun el ell sv swe da dan nb nob no nor fi fin et est lv lav lt lit be bel ka kat hy hye kk kaz he heb ar ara fa fas hi hin id ind vi vie th tha ja jpn ko kor zh zho"
+    .match(/\S+ \S+/g).map((pair) => pair.split(" ")),
+);
+const threeLetters = (code) => THREE_LETTERS[code] ?? null;
+
+module.exports = { threeLetters, guessLanguage, languageOf, languageProblem, isLanguage, wordMs, wordsFor };

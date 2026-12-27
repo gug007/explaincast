@@ -4,8 +4,10 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const { homeEnv, configIn } = require("./home");
 const { checkVideo } = require("../skills/explaincast/scripts/lib/lint");
 
+const MAC = process.platform === "darwin";
 const NEW = path.join(__dirname, "../skills/explaincast/scripts/new.js");
 
 // A fresh temp folder, removed after the test.
@@ -18,7 +20,7 @@ function tmpRoot(t) {
 // Runs new.js in `root` (tmpRoot's by default), which is also its home, so the
 // user's own settings.json stays out of it; returns the video's folder.
 function scaffold(t, args, root = tmpRoot(t)) {
-  const out = execFileSync(process.execPath, [NEW, ...args], { cwd: root, env: { ...process.env, EXPLAINCAST_DIR: root, HOME: root }, encoding: "utf8" });
+  const out = execFileSync(process.execPath, [NEW, ...args], { cwd: root, env: { ...homeEnv(root), EXPLAINCAST_DIR: root }, encoding: "utf8" });
   return { root, dir: out.trim().split("\n").pop(), out };
 }
 
@@ -103,12 +105,16 @@ test("a project's web clock and mock reach a video that names its own URL, with 
   const want = { clock: "2026-03-14T10:00", mock: { "**/api/user": path.join(root, "fixtures/user.json"), "**/api/plan": { name: "Team" } } };
   assert.deepStrictEqual(load(scaffold(t, ["Checkout"], root).dir).video.target, { type: "web", url: "http://localhost:3000", ...want });
   assert.deepStrictEqual(load(scaffold(t, ["Settings", "--url", "http://localhost:3000/settings"], root).dir).video.target, { type: "web", url: "http://localhost:3000/settings", ...want });
-  assert.deepStrictEqual(load(scaffold(t, ["Notes", "--app", "Notes"], root).dir).video.target, { type: "window", app: "Notes" });
+  if (MAC) assert.deepStrictEqual(load(scaffold(t, ["Notes", "--app", "Notes"], root).dir).video.target, { type: "window", app: "Notes" });
+});
+
+test("a desktop app is refused off a Mac, with what to record instead", { skip: MAC }, (t) => {
+  assert.throws(() => scaffold(t, ["Notes", "--app", "Notes"]), /recorded on a Mac only[\s\S]*--url/);
 });
 
 test("the user's settings.json adds its pronounce and heard entries under the project's", (t) => {
   const root = tmpRoot(t);
-  const settings = path.join(root, "Library", "Application Support", "explaincast");
+  const settings = configIn(root);
   fs.mkdirSync(settings, { recursive: true });
   fs.writeFileSync(path.join(settings, "settings.json"), JSON.stringify({ voice: "openai", pronounce: { lpm: "l p m", nginx: "engine x" }, heard: { clod: "claude" } }));
   fs.writeFileSync(path.join(root, ".explaincast.json"), JSON.stringify({ pronounce: { nginx: "N jinx" } }));
@@ -144,6 +150,6 @@ test("--device starts a phone video, over a size the project sets", (t) => {
   fs.writeFileSync(path.join(root, ".explaincast.json"), JSON.stringify({ target: { type: "web", url: "http://x", width: 900, height: 600 } }));
   const { dir } = scaffold(t, ["Buy a plant", "--device", "iphone"], root);
   assert.deepStrictEqual(load(dir).video.target, { type: "web", url: "http://x", device: "iphone" });
-  assert.throws(() => scaffold(t, ["Notes", "--app", "Notes", "--device", "iphone"], root), /only a web target/);
+  if (MAC) assert.throws(() => scaffold(t, ["Notes", "--app", "Notes", "--device", "iphone"], root), /only a web target/);
   assert.throws(() => scaffold(t, ["Old", "--url", "http://x", "--device", "nokia"], root), /"device" is iphone/);
 });
