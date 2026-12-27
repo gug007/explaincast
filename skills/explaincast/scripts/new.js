@@ -2,14 +2,13 @@
 // new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--device iphone] [--for public|client|me]
 //        [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--quality low|normal|high]
 //        [--vertical] [--force]
-// Starts ~/Movies/explaincast/<slug>/ (EXPLAINCAST_DIR) with video.json and
+// Starts <slug>/ in the videos folder (platform.js VIDEOS) with video.json and
 // beats.js, and for an idea a "treatment" to write in video.json and an empty
 // stage to draw its scenes on, with the kit beside it in idea/.
 // The nearest .explaincast.json up from the current folder supplies the
 // project's defaults (DEFAULT_KEYS). The user's settings.json adds its own
 // "pronounce" and "heard" entries under the project's.
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { parseArgs } = require("util");
 const { AUDIENCES } = require("./lib/audience");
@@ -19,6 +18,7 @@ const { userSettings, SETTINGS } = require("./lib/settings");
 const { qualityProblem } = require("./lib/quality");
 const { deviceProblem } = require("./lib/phone");
 const { begin } = require("./lib/progress");
+const { MAC, VIDEOS } = require("./lib/platform");
 
 const USAGE = 'usage: new.js "<title>" (--url <url> | --file <page.html> | --app <name>) [--device iphone] [--for public|client|me] [--slug <slug>] [--card "<short title>"] [--brand "<closing card>"] [--quality low|normal|high] [--vertical] [--force]';
 const DEFAULT_KEYS = ["target", "for", "brand", "look", "hide", "pronounce", "heard", "voice", "style", "language", "quality", "vertical"];
@@ -110,6 +110,7 @@ const defaults = withUserWords(projectDefaults());
 const fixed = ({ type, clock, mock, device } = {}) => (type === "web" ? { ...(clock != null && { clock }), ...(mock != null && { mock }), ...(device != null && { device }) } : {});
 const named = o.url ? { type: "web", url: o.url, ...fixed(defaults.target) } : o.file ? { type: "web", file: o.file, cursor: false } : o.app ? { type: "window", app: o.app } : defaults.target;
 if (!named) fail(`what does the video show?\n${USAGE}`);
+if (named.type === "window" && !MAC) fail("a desktop app is recorded on a Mac only; on this computer record a website or web app (--url), or draw it as a page (--file page.html)");
 const { width, height, ...anySize } = named;
 const target = o.device ? { ...anySize, device: o.device } : named;
 const device = deviceProblem(target);
@@ -121,8 +122,7 @@ if (o.quality) {
   if (problem) fail(`--${problem.replace(/"/g, "")}`);
 }
 
-const ROOT = process.env.EXPLAINCAST_DIR || path.join(os.homedir(), "Movies/explaincast");
-const dir = path.join(ROOT, o.slug || slugOf(title));
+const dir = path.join(VIDEOS, o.slug || slugOf(title));
 if (fs.existsSync(dir) && !o.force) fail(`${dir} exists; for a new video pass --slug <another name>, or --force to rewrite this one's video.json and beats.js`);
 
 const { cards } = AUDIENCES[audience];

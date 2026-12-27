@@ -8,10 +8,11 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { MACHINE } = require("./platform");
 const { CANVAS, INK, SERIF, POOLS, poolsOf } = require("./overlay");
 
 const FIELDS = ["canvas", "ink", "font", "logo", "pools"];
-const SANS = `system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif`;
+const SANS = `system-ui, -apple-system, "Helvetica Neue", "Segoe UI", Arial, sans-serif`;
 const FONT_FILES = { ".woff2": ["font/woff2", "woff2"], ".woff": ["font/woff", "woff"], ".ttf": ["font/ttf", "truetype"], ".otf": ["font/otf", "opentype"] };
 const LOGO_FILES = { ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 // The face a font file is loaded as, so no installed font can stand in for it.
@@ -37,7 +38,7 @@ function lookProblems(look, dir = null) {
   }
   const { font, logo, pools } = look;
   if (font != null) {
-    if (typeof font !== "string" || !font.trim()) problems.push('video.json look: "font" is a font file (.woff2, .woff, .ttf or .otf) or the name of a font installed on this Mac');
+    if (typeof font !== "string" || !font.trim()) problems.push(`video.json look: "font" is a font file (.woff2, .woff, .ttf or .otf) or the name of a font installed on this ${MACHINE}`);
     else if (isFontFile(font)) {
       if ((dir || path.isAbsolute(font)) && !fs.existsSync(where(font, dir))) problems.push(`video.json look: the font file "${font}" is not there (a relative path starts at the video folder)`);
     } else if (/\.\w{2,5}$/.test(font)) problems.push(`video.json look: "font" ${font} is not a font file it can load (.woff2, .woff, .ttf or .otf)`);

@@ -5,7 +5,7 @@ const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { Progress, begin, startedFrom } = require("../skills/explaincast/scripts/lib/progress");
-const { ffmpeg } = require("../skills/explaincast/scripts/lib/ffmpeg");
+const { ffmpeg, shorten } = require("../skills/explaincast/scripts/lib/ffmpeg");
 
 function run(t, { learned, name = "video" } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "explaincast-progress-"));
@@ -100,6 +100,48 @@ test("a run that goes away in the middle leaves the file saying it stopped", (t)
   const lib = path.join(__dirname, "../skills/explaincast/scripts/lib/progress.js");
   spawnSync(process.execPath, ["-e", `const { Progress, begin, startedFrom } = require(${JSON.stringify(lib)}); const p = new Progress({ dir: ${JSON.stringify(dir)}, run: "video", log() {} }); p.plan([{ id: "record", ms: 9000 }]); p.start("record"); process.exit(130);`]);
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, "progress.json"), "utf8")).state, "stopped");
+});
+
+test("the last write outlasts a reader that has the file open, as Windows makes it wait", (t) => {
+  const { p, read, dir } = run(t);
+  p.plan([{ id: "record", ms: 9000 }]);
+  p.start("record");
+  const { renameSync } = fs;
+  let refused = 0;
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (refused++ < 3) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return renameSync(from, to);
+  });
+  p.end("done");
+  assert.strictEqual(read().state, "done");
+  refused = 0;
+  begin(dir, {});
+  assert.strictEqual(read().run, "script");
+  assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".part")), []);
+});
+
+test("a long video's command stays under what Windows takes, and ffmpeg still reads all of it", async (t) => {
+  const { dir } = run(t);
+  const clips = Array.from({ length: 200 }, (_, i) => path.join(dir, "a folder", "audio", `line-${i}-0123456789ab.wav`));
+  const graph = clips.map((_, i) => `[${i}]aresample=48000,adelay=${i}|${i}[a${i}]`).join(";").padEnd(200000);
+  const { args, cwd, input } = shorten([...clips.flatMap((c) => ["-i", c]), "-filter_complex", graph, "-f", "null", "-"]);
+  assert.strictEqual(input, graph);
+  assert.strictEqual(cwd, undefined, "a folder that isn't there");
+  assert.ok(!args.includes(graph));
+
+  const audio = path.join(dir, "a folder", "audio");
+  fs.mkdirSync(audio, { recursive: true });
+  const short = shorten([...clips.flatMap((c) => ["-i", c]), "-filter_complex", graph, "-f", "null", "-"]);
+  assert.strictEqual(short.cwd, audio);
+  assert.ok(short.args.join(" ").length < 32767 / 3, `${short.args.join(" ").length} characters`);
+
+  const picture = path.join(audio, "in.mp4");
+  await ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x64:rate=10:duration=1", picture]);
+  const out = path.join(dir, "out.mp4");
+  await ffmpeg(["-i", picture, "-i", picture, "-filter_complex", `[0:v][1:v]hstack[v]${" ".repeat(200000)}`, "-map", "[v]", out], { onTime() {} });
+  const size = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0", out], { encoding: "utf8" }).stdout.trim();
+  assert.strictEqual(size, "128");
+  await assert.rejects(ffmpeg(["-i", picture, "-filter_complex", "[0:v]nosuchfilter[v]", "-map", "[v]", out]), /nosuchfilter/);
 });
 
 test("ffmpeg says how much it has written, and why it failed", async () => {

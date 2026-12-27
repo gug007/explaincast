@@ -2,22 +2,22 @@
 name: explaincast
 description: Makes a narrated explainer video of anything on screen, from a website or web app to an idea drawn as an HTML page or a desktop app. Title in; MP4 out, with an AI voice, clicks that land on the spoken words, zooms, captions and chapters. Use when the user wants a tutorial, walkthrough, demo, screencast or "show how it works" video, whether for the public, for a client, or to understand something themselves, including a vertical one for Shorts, Reels or TikTok.
 argument-hint: '<what to explain> [--url <url> | --file <page.html> | --app <name>] [--for public|client|me] [--vertical]'
-allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/new.js *) Bash(${CLAUDE_SKILL_DIR}/scripts/take.sh *)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/new.js *) Bash(${CLAUDE_SKILL_DIR}/scripts/take.sh *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/new.js *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/take.js *)
 ---
 
 # explaincast
 
-A video is a folder in `~/Movies/explaincast/<slug>/` (`EXPLAINCAST_DIR` moves it) holding two files you write: `video.json`, the narration, target and audience, and `beats.js`, what happens on each line. Every line is voiced first and the take is recorded to the real clip lengths, so each action lands on its word.
+A video is a folder in `~/Movies/explaincast/<slug>/`, or `~/Videos/explaincast/<slug>/` on Linux and Windows (`EXPLAINCAST_DIR` moves it), holding two files you write: `video.json`, the narration, target and audience, and `beats.js`, what happens on each line. Every line is voiced first and the take is recorded to the real clip lengths, so each action lands on its word.
 
 `${CLAUDE_SKILL_DIR}` below is this skill's folder, the one holding this SKILL.md. If it still reads as a variable, put that folder's absolute path in its place. Run the scripts from the user's project folder, not this one, since `new.js` looks there for `.explaincast.json`.
 
-macOS only. `take.sh` checks the machine before every run and names whatever is missing.
+It runs on macOS, Linux and Windows. On Windows, run the scripts with Node: `node "${CLAUDE_SKILL_DIR}/scripts/new.js" …`, and `node "${CLAUDE_SKILL_DIR}/scripts/take.js" …` wherever these steps say `take.sh`. That works on the others too. `take.sh` checks the computer before every run, sets up what it can and names whatever is still missing.
 
 ## Voice
 
-The narrator is the local voice unless the video names another or the user picked one for every video (`voice` in `~/Library/Application Support/explaincast/settings.json`, else `EXPLAINCAST_VOICE`). The local voice runs on the Mac, needs no key, sends nothing anywhere and speaks English only. The first run that voices a line downloads it, about 1 GB, so give that run a timeout of ten minutes or more.
+The narrator is the local voice unless the video names another or the user picked one for every video (`voice` in explaincast's `settings.json`, else `EXPLAINCAST_VOICE`). The local voice runs on the user's computer, needs no key, sends nothing anywhere and speaks English only. The first run that voices a line downloads it, about 1 GB, so give that run a timeout of ten minutes or more.
 
-The cloud voice, OpenAI's or Google's, sounds more natural and speaks other languages. Use it when the user asks for it or for better audio, or when the narration isn't in English: set `"voice": "openai"` in `video.json`, then voice and take again. A cloud voice can also name a model and one of its voices, as the user can pick in lpm's Video settings: `"google:gemini-3.8-flash-tts/Kore"`, `"google:google-chirp3-hd/en-US-Chirp3-HD-Kore"` (Cloud Text-to-Speech) or `"openai:gpt-realtime-2.1-mini/marin"`. Each needs the user's own key: OpenAI's, a Gemini key for `gemini-*`, a Google Cloud key for `google-*`. A Google voice's words are timed by OpenAI's Whisper when there is an OpenAI key, else by the local voice's, which hears English only. If a key is missing, give the user the steps `take.sh` prints and wait for them to finish. Never ask for the key in the chat or run the Keychain command for them, since it prompts for the key.
+The cloud voice, OpenAI's or Google's, sounds more natural and speaks other languages. Use it when the user asks for it or for better audio, or when the narration isn't in English: set `"voice": "openai"` in `video.json`, then voice and take again. A cloud voice can also name a model and one of its voices, as the user can pick in lpm's Video settings: `"google:gemini-3.8-flash-tts/Kore"`, `"google:google-chirp3-hd/en-US-Chirp3-HD-Kore"` (Cloud Text-to-Speech) or `"openai:gpt-realtime-2.1-mini/marin"`. Each needs the user's own key: OpenAI's, a Gemini key for `gemini-*`, a Google Cloud key for `google-*`. A Google voice's words are timed by OpenAI's Whisper when there is an OpenAI key, else by the local voice's, which hears English only. If a key is missing, give the user the steps `take.sh` prints and wait for them to finish. Never ask for the key in the chat or run the command that saves it for them, since it prompts for the key.
 
 A video keeps the voice its clips were spoken by until `voice` names another or `--respeak` runs.
 
@@ -44,10 +44,10 @@ Any other change to the narration or the beats needs a new take. `--mux-only` re
 
 | Subject | Flag | Know that |
 | --- | --- | --- |
-| Website, web app | `--url <url>` | Headless, so the Mac stays free. Start any server first, and log in from `setup`. |
+| Website, web app | `--url <url>` | Headless, so the computer stays free. Start any server first, and log in from `setup`. |
 | The same on a phone | `--url <url> --device iphone` | When the user asks for a phone, a mobile layout or a phone app that also runs in a browser. The page gets an iPhone's size and touch, in a drawn phone, and `s.drag` swipes it. An app installed on a phone can't be recorded. |
 | Idea, architecture, process, planned feature | `--file page.html` | No template and no box-and-arrow diagram: `new.js` writes an empty stage and a `treatment` to fill in. Every video gets scenes drawn for its own subject, each as the thing it really is (a receipt, a calendar, the product's screen), in a look taken from that subject, and every line acts something out in them ([reference/idea-pages.md](reference/idea-pages.md)). |
-| Desktop app, terminal, editor | `--app "<name>"` | Experimental. Takes over the real pointer and keyboard: tell the user first and have them leave the Mac alone. |
+| Desktop app, terminal, editor | `--app "<name>"` | Experimental, and only on a Mac. Takes over the real pointer and keyboard: tell the user first and have them leave the Mac alone. |
 
 When a desktop app also has a web build or a demo mode, record that with `--url`: the same UI on sample data, headless.
 

@@ -1,15 +1,17 @@
 // The local voice: Kokoro speaks a line and Whisper times its words, both on
-// this Mac through ONNX Runtime, so there is no key and nothing is sent
+// this computer through ONNX Runtime, so there is no key and nothing is sent
 // anywhere. The runtime (an npm package) and the models are fetched once into
 // the user's cache, so the skill carries no node_modules of its own.
 const fs = require("fs");
 const path = require("path");
-const { execFileSync, spawnSync } = require("child_process");
-const { CACHE } = require("./helpers");
+const { execFileSync } = require("child_process");
+const { CACHE } = require("./platform");
+const npm = require("./npm");
 
 const HOME = path.join(CACHE, "voice");
 const MODELS = path.join(HOME, "models");
-const RUNTIME = { name: "kokoro-js", version: "1.2.1" };
+const RUNTIME = "kokoro-js";
+const PACKAGES = { [RUNTIME]: "1.2.1" };
 const SPEECH = { repo: "onnx-community/Kokoro-82M-v1.0-ONNX", dtype: "fp32", files: ["onnx/model.onnx"] };
 const WORDS = { repo: "onnx-community/whisper-small.en_timestamped", dtype: "q8", files: ["onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"] };
 const DOWNLOAD = "about 600 MB";
@@ -24,20 +26,7 @@ const EDGE_S = 0.03;
 const BETWEEN_S = 0.4;
 const TAIL_S = 0.3;
 
-function installed() {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(HOME, "node_modules", RUNTIME.name, "package.json"), "utf8")).version === RUNTIME.version;
-  } catch {
-    return false;
-  }
-}
-
-function install() {
-  fs.mkdirSync(HOME, { recursive: true });
-  fs.writeFileSync(path.join(HOME, "package.json"), JSON.stringify({ private: true, dependencies: { [RUNTIME.name]: RUNTIME.version } }));
-  const r = spawnSync("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: HOME, encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`could not install ${RUNTIME.name} ${RUNTIME.version} into ${HOME} (npm): ${(r.stderr || r.error?.message || "").trim().slice(-400)}`);
-}
+const installed = () => npm.installed(HOME, PACKAGES);
 
 const hasModels = () => [SPEECH, WORDS].every((m) => m.files.every((f) => fs.existsSync(path.join(MODELS, m.repo, f))));
 
@@ -47,7 +36,7 @@ function runtime() {
   const transformers = from("@huggingface/transformers");
   transformers.env.cacheDir = MODELS;
   transformers.env.allowRemoteModels = !hasModels();
-  return { transformers, ...from(RUNTIME.name) };
+  return { transformers, ...from(RUNTIME) };
 }
 
 let speech = null;
@@ -63,13 +52,15 @@ async function release() {
   await (await w?.catch(() => null))?.dispose?.();
 }
 
+const ready = () => installed() && hasModels();
+
 // Installs the runtime and downloads the models where they are missing.
 // Returns what it did.
 async function setup(log = () => {}) {
   const did = [];
   if (!installed()) {
-    log(`installing the local voice (${RUNTIME.name} ${RUNTIME.version})`);
-    install();
+    log(`installing the local voice (${RUNTIME} ${PACKAGES[RUNTIME]})`);
+    npm.install(HOME, PACKAGES);
     did.push("installed the local voice");
   }
   if (!hasModels()) {
@@ -173,6 +164,7 @@ module.exports = {
   transcribe,
   cannotSay,
   installed,
+  ready,
   setup,
   release,
   chunks,

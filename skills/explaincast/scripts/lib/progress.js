@@ -3,7 +3,8 @@
 // estimate is printed, since a line per percent would fill an agent's context.
 const fs = require("fs");
 const path = require("path");
-const { CACHE } = require("./helpers");
+const { CACHE, WINDOWS } = require("./platform");
+const { move } = require("./files");
 
 const LABELS = {
   voice: "recording the voice",
@@ -15,7 +16,7 @@ const LABELS = {
   review: "checking the video",
 };
 // How long a step takes for each of its units (a line for the voice, a
-// millisecond of video for the rest) until this Mac has done one.
+// millisecond of video for the rest) until this computer has done one.
 const USUAL = { voice: 2500, check: 0.12, record: 0.5, cards: 0.1, render: 0.6, vertical: 0.9, review: 0.2 };
 const SPEEDS = path.join(CACHE, "speeds.json");
 const TICK_MS = 1000;
@@ -31,10 +32,14 @@ const readJson = (file) => {
     return {};
   }
 };
-function writeJson(file, value) {
+function writeJson(file, value, patience) {
   const part = `${file}.${process.pid}.part`;
-  fs.writeFileSync(part, JSON.stringify(value, null, 2));
-  fs.renameSync(part, file);
+  try {
+    fs.writeFileSync(part, JSON.stringify(value, null, 2));
+    move(part, file, patience);
+  } finally {
+    fs.rmSync(part, { force: true });
+  }
 }
 // The lpm project and tab a run was started from, for lpm to show it there.
 const startedFrom = (env = process.env) => ({ ...(env.LPM_PROJECT_NAME && { project: env.LPM_PROJECT_NAME }), ...(env.LPM_PANE_ID && { tab: env.LPM_PANE_ID }) });
@@ -123,6 +128,8 @@ class Progress {
     if (!force && was && Math.abs(secondsLeft - expected) < OFF_S && now - was.at < OLD_MS) return;
     this.was = { secondsLeft, at: now };
     const { id } = this.step || {};
+    // Nothing is written after the last one, so only that waits for a reader.
+    const patience = this.state === "working" ? { patienceMs: 0 } : {};
     try {
       writeJson(this.file, {
         run: this.run,
@@ -135,9 +142,12 @@ class Progress {
         pid: process.pid,
         ...this.from,
         ...(this.error && { error: this.error }),
-      });
+      }, patience);
     } catch {
-      this.file = null;
+      // Windows refuses to replace a file someone is reading, which is over by
+      // the next time; anywhere else the folder is gone.
+      if (WINDOWS) this.was = null;
+      else this.file = null;
     }
   }
 

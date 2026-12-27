@@ -30,7 +30,7 @@ test("the MP4 carries its captions, switched off, and its chapters, with the pic
   assert.deepStrictEqual(streams.slice(0, 2).map((s) => s.disposition.default), [1, 1]);
   assert.deepStrictEqual(found.map((c) => [Number(c.start_time), Number(c.end_time), c.tags.title]), [[0, 1, "Вступление"], [1, 3, "A = B; #2 \\ C"]]);
   assert.deepStrictEqual([sum(mp4, "0:v"), sum(mp4, "0:a")], before);
-  assert.match(execFileSync("ffmpeg", ["-v", "error", "-i", mp4, "-map", "0:s", "-f", "srt", "-"], { encoding: "utf8" }), /00:00:00,500 --> 00:00:01,900\nНажмите «Save»,\nthen wait\./);
+  assert.match(execFileSync("ffmpeg", ["-v", "error", "-i", mp4, "-map", "0:s", "-f", "srt", "-"], { encoding: "utf8" }), /00:00:00,500 --> 00:00:01,900\r?\nНажмите «Save»,\r?\nthen wait\./);
   assert.deepStrictEqual(fs.readdirSync(dir).sort(), ["a.mp4", "a.srt"]);
 });
 

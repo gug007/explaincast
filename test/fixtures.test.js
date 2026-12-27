@@ -10,17 +10,17 @@ const web = (more) => ({ type: "web", url: "http://localhost:3000", ...more });
 test("mock routes are added last to first, so the first pattern listed wins; a string is a file, anything else JSON", () => {
   const routes = mockRoutes({ "**/api/user/1": "fixtures/one.json", "**/api/user/*": { name: "Ada" }, "**/api/off": false, "**/abs": "/tmp/x.json" }, "/videos/demo");
   assert.deepStrictEqual(routes, [
-    ["**/abs", { path: "/tmp/x.json" }],
+    ["**/abs", { path: path.resolve("/tmp/x.json") }],
     ["**/api/off", { json: false }],
     ["**/api/user/*", { json: { name: "Ada" } }],
-    ["**/api/user/1", { path: "/videos/demo/fixtures/one.json" }],
+    ["**/api/user/1", { path: path.resolve("/videos/demo/fixtures/one.json") }],
   ]);
   assert.deepStrictEqual(mockRoutes(undefined, "/videos/demo"), []);
 });
 
 test("a project's mock files are named from the project's folder; JSON and absolute paths stay as they are", () => {
   assert.deepStrictEqual(mockFrom({ "**/a": "fixtures/a.json", "**/b": { ok: true }, "**/c": "/srv/c.json" }, "/work/app"), {
-    "**/a": "/work/app/fixtures/a.json",
+    "**/a": path.resolve("/work/app/fixtures/a.json"),
     "**/b": { ok: true },
     "**/c": "/srv/c.json",
   });

@@ -1,7 +1,7 @@
 // node .github/render-sample.js [<output folder>]
 // Records and renders sample-video, whose one line is already voiced, with the
 // code in this checkout, and exits 1 when the video or its report is wrong.
-// It calls make.js, since take.sh would first download the local voice.
+// It calls make.js, since take.js would first download the local voice.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

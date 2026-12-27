@@ -2,13 +2,11 @@
 // overall RMS, and how bright a voice is (energy above 4 kHz against the whole
 // band), each by one ffmpeg pass.
 const { spawnSync } = require("child_process");
+const { shorten } = require("./ffmpeg");
 
 function measure(inputs, filter, tail) {
-  const r = spawnSync(
-    "ffmpeg",
-    ["-hide_banner", "-nostats", ...inputs, "-filter_complex", `${filter};[out]${tail}[m]`, "-map", "[m]", "-f", "null", "-"],
-    { encoding: "utf8", maxBuffer: 1 << 26 },
-  );
+  const { args, cwd, input } = shorten(["-hide_banner", "-nostdin", "-nostats", ...inputs, "-filter_complex", `${filter};[out]${tail}[m]`, "-map", "[m]", "-f", "null", "-"]);
+  const r = spawnSync("ffmpeg", args, { cwd, input, encoding: "utf8", maxBuffer: 1 << 26 });
   return r.stderr || "";
 }
 

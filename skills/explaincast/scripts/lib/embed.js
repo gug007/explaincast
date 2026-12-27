@@ -2,12 +2,8 @@
 // on its own has both. The picture and the sound are copied as they are.
 const fs = require("fs");
 const { spawnSync } = require("child_process");
-
-// An MP4 names a language in three letters.
-const LETTERS = Object.fromEntries(
-  "en eng ru rus uk ukr es spa de deu fr fra it ita pt por nl nld pl pol tr tur cs ces sk slk sl slv hr hrv sr srp bg bul ro ron hu hun el ell sv swe da dan nb nob no nor fi fin et est lv lav lt lit be bel ka kat hy hye kk kaz he heb ar ara fa fas hi hin id ind vi vie th tha ja jpn ko kor zh zho"
-    .match(/\S+ \S+/g).map((x) => x.split(" ")),
-);
+const { threeLetters } = require("./language");
+const { move } = require("./files");
 
 const escaped = (name) => name.replace(/[=;#\\\n]/g, "\\$&");
 const chapterFile = (list, totalMs) =>
@@ -62,12 +58,12 @@ function embed({ mp4, srt, chapters, totalMs, language }) {
       ...(list ? ["-f", "ffmetadata", "-i", marks] : []),
       "-map", "0:v", "-map", "0:a?", ...(srt ? ["-map", "1:0"] : []),
       "-map_metadata", "0", "-map_chapters", list ? (srt ? "2" : "1") : "-1",
-      "-c", "copy", "-c:s", "mov_text", "-metadata:s:s:0", `language=${LETTERS[language || "en"] || "und"}`,
+      "-c", "copy", "-c:s", "mov_text", "-metadata:s:s:0", `language=${threeLetters(language || "en") || "und"}`,
       "-movflags", "+faststart", "-f", "mp4", part,
     ], { encoding: "utf8" });
     if (r.status !== 0) throw new Error((r.stderr || r.error?.message || "").trim().split("\n").at(-1));
     if (srt) captionsOff(part);
-    fs.renameSync(part, mp4);
+    move(part, mp4);
     const has = [srt && "captions, off until the viewer turns them on", list && `${list.length} chapters`].filter(Boolean).join(", and ");
     return { level: "OK", check: "inside the MP4", message: has };
   } catch (e) {

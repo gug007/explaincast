@@ -14,6 +14,8 @@ const SHOW_MS = 1200;
 // the speed-up badge (edit.js), which sits at the right.
 const AT = { x: 0.5, y: 0.84 };
 
+const { MAC } = require("./platform");
+
 const SYMBOLS = {
   cmd: "⌘", command: "⌘", meta: "⌘",
   shift: "⇧",
@@ -31,13 +33,27 @@ const SYMBOLS = {
   pageup: "page up", pagedown: "page down",
   home: "home", end: "end",
 };
+// What the keys are called on a PC's keyboard, where they differ.
+const PC = {
+  shift: "Shift",
+  alt: "Alt", option: "Alt",
+  ctrl: "Ctrl", control: "Ctrl",
+  enter: "Enter", return: "Enter",
+  esc: "Esc", escape: "Esc",
+  tab: "Tab",
+  space: "Space", " ": "Space",
+  backspace: "Backspace", delete: "Delete",
+  pageup: "Page Up", pagedown: "Page Down",
+  home: "Home", end: "End",
+};
 
 // Pure: the keycaps for a combo as s.keys() or s.press() takes it
 // ("cmd+shift+k", "Enter", "ArrowDown", "Control+A"), in the order pressed.
-function keyCaps(combo) {
+function keyCaps(combo, { mac = MAC } = {}) {
+  const names = mac ? SYMBOLS : { ...SYMBOLS, ...PC };
   const text = String(combo);
   const parts = text === "+" ? ["+"] : text.endsWith("++") ? [...text.slice(0, -2).split("+"), "+"] : text.split("+");
-  return parts.filter((p) => p !== "").map((p) => SYMBOLS[p.toLowerCase()] || (p.length === 1 ? p.toUpperCase() : p));
+  return parts.filter((p) => p !== "").map((p) => names[p.toLowerCase()] || (p.length === 1 ? p.toUpperCase() : p));
 }
 
 // Pure: presses ({ startMs, caps }, in take order) as badges ({ startMs, ms,
@@ -72,7 +88,7 @@ const badgeHtml = (caps) => `<!doctype html><meta charset="utf-8"><style>
 html, body { margin: 0; background: transparent; }
 #wrap { display: inline-block; padding: 24px 28px 36px; }
 .pill { display: flex; gap: 12px; padding: 12px; border-radius: 30px; background: rgba(235, 229, 217, 0.96); box-shadow: 0 6px 22px rgba(0,0,0,.45); }
-.cap { min-width: 64px; height: 64px; padding: 0 18px; box-sizing: border-box; border-radius: 16px; background: #fff; box-shadow: inset 0 -4px 0 rgba(0,0,0,.14), 0 1px 2px rgba(0,0,0,.2); display: flex; align-items: center; justify-content: center; font: 600 36px/1 -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #141414; white-space: nowrap; }
+.cap { min-width: 64px; height: 64px; padding: 0 18px; box-sizing: border-box; border-radius: 16px; background: #fff; box-shadow: inset 0 -4px 0 rgba(0,0,0,.14), 0 1px 2px rgba(0,0,0,.2); display: flex; align-items: center; justify-content: center; font: 600 36px/1 -apple-system, "SF Pro Display", "Helvetica Neue", "Segoe UI", sans-serif; color: #141414; white-space: nowrap; }
 </style><div id="wrap"><div class="pill">${caps.map((c) => `<div class="cap">${esc(c)}</div>`).join("")}</div></div>`;
 
 // One PNG per distinct set of keycaps, in the frame cache beside the videos

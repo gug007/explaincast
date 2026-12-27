@@ -8,7 +8,7 @@
 // "look" swaps in a brand's (look.js).
 const CANVAS = "#ebe5d9";
 const INK = "#141414";
-const SERIF = `"Iowan Old Style", "Palatino", Georgia, serif`;
+const SERIF = `"Iowan Old Style", "Palatino", "Palatino Linotype", Georgia, serif`;
 // Where each pool sits; a brand's pool colours take these places in order.
 const POOL_SHAPES = ["40% 50% at 20% 30%", "45% 55% at 80% 70%", "35% 45% at 60% 20%"];
 const poolsOf = (colours) => colours.map((c, i) => `radial-gradient(${POOL_SHAPES[i]}, ${c}, transparent 70%)`).join(", ");
